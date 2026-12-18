@@ -113,24 +113,27 @@ class InvariantEngine:
     # ------------------------------------------------------------------
     def add(self, claim: str, *, check: str = "",
             enforcement: str = Enforcement.SOFT, confidence: object = 0.5,
-            source: str = "inferred", inv_id: str | None = None) -> Invariant:
+            source: str = "inferred", inv_id: str | None = None,
+            justified_by: list[str] | None = None) -> Invariant:
         """Record a prescriptive invariant. Inferred candidates default to SOFT
         enforcement; ``check`` makes it compilable (and so eligible for HARD)."""
         inv = Invariant(
             id=inv_id or slugify(claim), claim=claim, check=check,
             enforcement=enforcement, confidence=confidence, source=source,
-            created=time.time())
+            created=time.time(), justified_by=list(justified_by or []))
         self.store.put_invariant(inv)
         return inv
 
     def add_decision(self, *, reason: str, detector: str = "",
                      accepted_pattern: str = "", status: str = "rejected",
-                     dec_id: str | None = None) -> Decision:
+                     dec_id: str | None = None,
+                     justified_by: list[str] | None = None) -> Decision:
         """Record a decision (typically a rejected pattern). ``reason`` is the
         durable intent that survives the code being refactored away."""
         dec = Decision(
             id=dec_id or slugify(reason), status=status, detector=detector,
-            accepted_pattern=accepted_pattern, reason=reason, created=time.time())
+            accepted_pattern=accepted_pattern, reason=reason, created=time.time(),
+            justified_by=list(justified_by or []))
         self.store.put_decision(dec)
         return dec
 

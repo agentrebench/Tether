@@ -172,6 +172,8 @@ class Invariant:
     counterexample: str = ""         # location of last failure; "" => passing/unrun
     source: str = "inferred"
     created: float = 0.0
+    justified_by: list[str] = field(default_factory=list)  # citations; may be empty
+    stale: bool = False              # a citation no longer resolves: needs review
 
     @property
     def compiled(self) -> bool:
@@ -200,6 +202,8 @@ class Decision:
     reason: str = ""                 # durable intent — survives refactors
     created: float = 0.0
     archived: bool = False
+    justified_by: list[str] = field(default_factory=list)  # citations; may be empty
+    stale: bool = False              # a citation no longer resolves: needs review
 
 
 # --------------------------------------------------------------------------

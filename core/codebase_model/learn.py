@@ -8,9 +8,15 @@ call: *what did this turn establish about the codebase that would still be
 true and useful next week?* Each candidate must cite a slice of the repo; a
 claim we cannot point at is discarded, because it could never be re-verified.
 
+The same call also yields *notes* — things the user said or decided that no
+file can be cited for (preferences, project decisions). Those go to the notes
+memory (``session/memory.py``) rather than the model, at no extra model cost.
+
 Cost model: at most one extra model call per turn, no tools, bounded prompt
 (the turn's messages are clipped), and it runs off the hot path — callers
 should invoke it in a background thread after the turn's result is delivered.
+The gate and the call are provider-agnostic: nothing here depends on which
+backend produced the turn or on whether it used engine-visible tool calls.
 """
 from __future__ import annotations
 
@@ -24,25 +30,61 @@ from .citations import format_citation, parse as parse_citation
 from .model import BeliefKind
 
 _SYSTEM = (
-    "You extract durable knowledge about a codebase from an AI coding agent's "
-    "completed turn. Return ONLY a JSON array. Each item: "
+    "You extract durable knowledge from an AI coding agent's completed turn. "
+    "Return ONLY a JSON array. Zero items is a fine answer: []"
+)
+
+_CODE_RULES = (
+    "Codebase items: "
     '{"kind": "belief" | "invariant" | "decision", "claim": "<one sentence, '
     'stated in its own terms>", "citations": ["<repo-relative path> @ <symbol>", ...], '
     '"confidence": 0.0-1.0}. '
-    "Rules: record only facts that will still matter in future sessions — "
+    "Record only facts about the code that will still matter in future sessions — "
     "ownership (what module/class owns what concern), architectural rules the "
     "code or the user enforces (invariant), patterns the user rejected or "
     "decisions made with a reason (decision), non-obvious invariants of the "
-    "data flow. Every item needs at least one citation to a file (and symbol "
-    "when possible) that was actually read or edited in the turn. Do NOT record "
-    "trivia, the task itself, transient state, anything obvious from a file "
-    "listing, or anything without a citation. Zero items is a fine answer: []"
+    "data flow. Every codebase item needs at least one citation to a file (and "
+    "symbol when possible) that appears in the turn — read, edited, quoted or "
+    "named. Do NOT record trivia, the task itself, transient state, or anything "
+    "obvious from a file listing."
+)
+
+_NOTE_RULES = (
+    "Note items: "
+    '{"kind": "note", "scope": "project" | "user", "text": "<one self-contained sentence>", '
+    '"pin": true | false}. '
+    "A note is something the USER said or decided that a future session should "
+    "know and could not learn from the code: standing preferences and "
+    "corrections about how to work (scope user when it holds in every project), "
+    "project goals, constraints, conventions, decisions and where things live "
+    "(scope project). Set pin true only for an explicit decision or rule the "
+    "user made that must outlive everything else. No citation needed. Do NOT note the task itself, progress "
+    "or status, anything already in existing memory, or any credential, key, "
+    "token or password."
+)
+
+_EPISODE_RULES = (
+    "Episode items: "
+    '{"kind": "episode", "type": "bugfix" | "refactor" | "attempt" | "feature", '
+    '"summary": "<what happened, one sentence>", "detail": "<see below>", '
+    '"files": ["<repo-relative path>", ...]}. '
+    "An episode is a piece of work this turn actually finished or definitively "
+    "concluded, worth knowing when someone touches the same code months later. "
+    "detail for a bugfix: the symptom, the root cause, and the fix. For a "
+    "refactor: what moved or was renamed, from where to where, and why. For an "
+    "attempt: what was tried and why it failed or was abandoned. For a feature: "
+    "what was added and any non-obvious design choice. At most 2 episodes; none "
+    "for questions, exploration, or work still in progress."
 )
 
 _MAX_TURN_CHARS = 24_000
 _MAX_MSG_CHARS = 2_500
 _MAX_ITEMS = 6
 _MIN_TOOL_CALLS = 2
+_MIN_TALK_CHARS = 300
+_MAX_NOTES = 4
+_MAX_EPISODES = 2
+_HISTORY_MARKER = "\n\n[Project history from Tether's work log"
 
 
 def _clip(text: str, limit: int) -> str:
@@ -59,7 +101,9 @@ def render_turn(messages: list[Message]) -> str:
         if msg.role == "system":
             continue
         if msg.role == "user":
-            parts.append(f"[user]\n{_clip(msg.content or '', _MAX_MSG_CHARS)}")
+            # Drop work-log history the engine attached: it is already recorded.
+            said = (msg.content or "").split(_HISTORY_MARKER, 1)[0]
+            parts.append(f"[user]\n{_clip(said, _MAX_MSG_CHARS)}")
         elif msg.role == "assistant":
             if msg.content:
                 parts.append(f"[assistant]\n{_clip(msg.content, _MAX_MSG_CHARS)}")
@@ -75,9 +119,20 @@ def render_turn(messages: list[Message]) -> str:
     return _clip(text, _MAX_TURN_CHARS)
 
 
-def turn_is_substantive(messages: list[Message], min_tool_calls: int = _MIN_TOOL_CALLS) -> bool:
+def turn_is_substantive(messages: list[Message], min_tool_calls: int = _MIN_TOOL_CALLS,
+                        min_talk_chars: int = _MIN_TALK_CHARS) -> bool:
+    """Cheap deterministic gate before paying for an extraction call.
+
+    Judged on what the turn contains, not on how the provider produced it: a
+    backend that answers in plain text (no engine-visible tool calls) still
+    yields a substantive turn once there is a real exchange to learn from.
+    """
     calls = sum(len(m.tool_calls or []) for m in messages if m.role == "assistant")
-    return calls >= min_tool_calls
+    if calls >= min_tool_calls:
+        return True
+    said = sum(len((m.content or "").split(_HISTORY_MARKER, 1)[0]) for m in messages if m.role == "user")
+    answered = sum(len(m.content or "") for m in messages if m.role == "assistant")
+    return said > 0 and answered > 0 and said + answered >= min_talk_chars
 
 
 _JSON_ARRAY = re.compile(r"\[.*\]", re.S)
@@ -157,29 +212,80 @@ def _resolve_citations(model, raw_citations: Any) -> list[str]:
     return kept
 
 
-def learn_from_turn(model, backend, messages: list[Message], *, max_tokens: int = 3000) -> dict[str, Any]:
+def learn_from_turn(model, backend, messages: list[Message], *, max_tokens: int = 3000,
+                    notes=None) -> dict[str, Any]:
     """Extract and record durable knowledge from one completed turn.
 
-    Returns a small report ``{"recorded": [...ids], "skipped": n, "reason": str}``.
-    Never raises — learning is an enhancement and must not disturb the session.
+    ``model`` (a CodebaseModel, or None) receives cited beliefs / invariants /
+    decisions. ``notes`` (a ``session.memory.NotesSink``, or None) receives
+    uncited notes about the user and the project. Both come from the same
+    single extraction call.
+
+    When the sink has a work log, finished work (bug fixes, refactors,
+    abandoned attempts) is appended to it as ``episode`` entries.
+
+    Returns ``{"recorded": [...ids], "notes": [...texts], "episodes":
+    [...summaries], "skipped": n, "reason": str}``. Never raises — learning is an enhancement and must not
+    disturb the session.
     """
-    report: dict[str, Any] = {"recorded": [], "skipped": 0, "reason": ""}
+    report: dict[str, Any] = {"recorded": [], "notes": [], "episodes": [], "skipped": 0, "reason": ""}
     try:
+        worklog = getattr(notes, "worklog", None)
+        if model is None and notes is None:
+            report["reason"] = "nothing to learn into"
+            return report
         if not turn_is_substantive(messages):
             report["reason"] = "turn too small"
             return report
         transcript = render_turn(messages)
+        system = _SYSTEM
+        if model is not None:
+            system += " " + _CODE_RULES
+        request = f"Turn transcript:\n\n{transcript}\n\n"
+        if notes is not None:
+            system += " " + _NOTE_RULES
+            if not getattr(notes, "has_project", True):
+                system += " There is no project here: use scope user only."
+            if worklog is not None:
+                system += " " + _EPISODE_RULES
+            existing = notes.existing()
+            if existing:
+                request += f"Existing memory (do not repeat):\n{_clip(existing, 4_000)}\n\n"
         msg, _usage = backend.chat_completion(
             messages=[
-                Message(role="system", content=_SYSTEM),
-                Message(role="user", content=f"Turn transcript:\n\n{transcript}\n\nJSON array:"),
+                Message(role="system", content=system),
+                Message(role="user", content=request + "JSON array:"),
             ],
             tools=None,
             max_tokens=max_tokens,
         )
-        items = parse_items(msg.content or "")[:_MAX_ITEMS]
+        items = parse_items(msg.content or "")[:_MAX_ITEMS + _MAX_NOTES + _MAX_EPISODES]
+        pending_notes: list[tuple[str, str]] = []
+        pinned: set[str] = set()
+        episodes: list[dict[str, Any]] = []
+        code_items = 0
         for item in items:
             kind = str(item.get("kind") or "belief").strip().lower()
+            if kind == "episode":
+                if worklog is None or len(episodes) >= _MAX_EPISODES:
+                    report["skipped"] += 1
+                else:
+                    episodes.append(item)
+                continue
+            if kind == "note":
+                text = " ".join(str(item.get("text") or item.get("claim") or "").split())
+                if notes is None or not text or len(pending_notes) >= _MAX_NOTES:
+                    report["skipped"] += 1
+                    continue
+                scope = "user" if str(item.get("scope") or "").strip().lower() == "user" else "project"
+                pending_notes.append((scope, text))
+                if item.get("pin") is True:
+                    pinned.add(text)
+                continue
+            if model is None or code_items >= _MAX_ITEMS:
+                report["skipped"] += 1
+                continue
+            code_items += 1
             claim = " ".join(str(item.get("claim") or "").split())
             if len(claim) < 12:
                 report["skipped"] += 1
@@ -194,10 +300,11 @@ def learn_from_turn(model, backend, messages: list[Message], *, max_tokens: int 
                 confidence = 0.6
             confidence = min(0.9, max(0.3, confidence))  # inferred, never certain
             if kind == "invariant":
-                inv = model.record_invariant(claim, confidence=confidence, source="learned")
+                inv = model.record_invariant(
+                    claim, confidence=confidence, source="learned", justified_by=citations)
                 report["recorded"].append(inv.id)
             elif kind == "decision":
-                dec = model.record_decision(reason=claim)
+                dec = model.record_decision(reason=claim, justified_by=citations)
                 report["recorded"].append(dec.id)
             else:
                 belief = model.record_belief(
@@ -208,6 +315,14 @@ def learn_from_turn(model, backend, messages: list[Message], *, max_tokens: int 
                     kind=BeliefKind.DESCRIPTIVE,
                 )
                 report["recorded"].append(belief.id)
+        if pending_notes:
+            written = notes.add(pending_notes, pinned=pinned)
+            report["notes"] = written
+            report["skipped"] += len(pending_notes) - len(written)
+        if episodes:
+            logged = worklog.append(episodes)
+            report["episodes"] = [entry["summary"] for entry in logged]
+            report["skipped"] += len(episodes) - len(logged)
         if not items:
             report["reason"] = "nothing durable in this turn"
     except Exception as exc:  # never let learning break a session

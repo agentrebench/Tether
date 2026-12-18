@@ -804,6 +804,10 @@ class TetherConfig:
     # memory behavior; the app bridge passes this flag explicitly when it
     # constructs QueryEngine so a fresh desktop launch is private by default.
     desktop_memory_enabled: bool = False
+    # Notes memory (~/.tether/memory.md + ~/.tether/memory/<repo-hash>.md) is
+    # updated automatically from the per-turn extraction call whenever
+    # cross-session context is on. Off = notes change only via /memory.
+    memory_auto_update: bool = True
 
     # Skills — extra directories scanned for <name>/SKILL.md alongside the
     # built-ins and ~/.tether/skills. When write_approval is on, the agent's

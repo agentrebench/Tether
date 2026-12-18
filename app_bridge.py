@@ -68,6 +68,7 @@ _APP_COMMAND_SPECS = (
     ("/resume", "Restore a saved conversation", "session"),
     ("/memory", "Persistent memory", "memory"),
     ("/memory show", "Show memory", "memory"),
+    ("/memory log", "Work log: fixes and refactors", "memory"),
     ("/memory clear", "Clear memory", "memory"),
     ("/selfcheck", "Run a self-check", "verification"),
     ("/summaries", "Conversation summaries", "session"),
@@ -603,6 +604,7 @@ class AppBridgeServer:
             model = get_model(self.project)
             model.beliefs.max_beliefs = getattr(self.config, "codebase_model_max_beliefs", 500)
             model.indexer.max_files = getattr(self.config, "codebase_model_max_files", 10000)
+            model.on_refactor = self._log_moves
             self.codebase_model = model
             engine.on_edit_hook = self._model_on_edit
             try:
@@ -624,6 +626,19 @@ class AppBridgeServer:
 
         threading.Thread(target=warm, daemon=True, name="tether-model-warm").start()
 
+    def _log_moves(self, moves: list[dict]) -> None:
+        """Model hook: write symbols that moved between files to the work log."""
+        from .session.memory import WorkLog
+
+        shown = ", ".join(f"{m['symbol']} ({m['from']} → {m['to']})" for m in moves[:6])
+        extra = f" and {len(moves) - 6} more" if len(moves) > 6 else ""
+        WorkLog(self.project).append([{
+            "type": "refactor",
+            "summary": f"Moved {len(moves)} symbol(s) between files: {shown}{extra}",
+            "detail": "Detected from the index: same code, new location.",
+            "files": sorted({m["from"] for m in moves} | {m["to"] for m in moves}),
+        }])
+
     def _model_on_edit(self, file_path: str) -> None:
         model = getattr(self, "codebase_model", None)
         if model is None:
@@ -642,16 +657,17 @@ class AppBridgeServer:
     def _learn_from_turn_async(self, engine: QueryEngine) -> None:
         """One extraction call per substantive turn, off the hot path."""
         model = getattr(self, "codebase_model", None)
-        if model is None or not getattr(self.config, "codebase_model_auto_learn", True):
+        turn_messages = getattr(engine, "last_turn_messages", None)
+        if not callable(turn_messages):
             return
-        messages = engine.last_turn_messages()
-        backend = engine.backend
+        messages = turn_messages()
+        config, cwd, log = self.config, self.project, getattr(engine, "logger", None)
 
         def worker() -> None:
             try:
-                from .core.codebase_model.learn import learn_from_turn
+                from .session.memory import auto_learn
 
-                report = learn_from_turn(model, backend, messages)
+                report = auto_learn(engine, config, model, messages=messages, cwd=cwd, logger=log)
                 if report.get("recorded"):
                     self.writer.send({
                         "type": "model_learned",
@@ -1603,16 +1619,33 @@ class AppBridgeServer:
                 else "Recent summaries:\n\n" + "\n".join(f"- `{path.stem}`" for path in files[:10])
             )
         elif command == "/memory":
-            from .engine.query_engine import MEMORY_FILE, MEMORY_UPDATE_PROMPT, load_memory, save_memory
+            from .engine.query_engine import (
+                MEMORY_UPDATE_PROMPT, load_memory, manual_memory_target, save_memory,
+            )
             from .core.models import Message
+            from .session.memory import clear_memory, load_project_memory
 
             action = normalized_argument or "update"
+            general = bool(getattr(self.engine, "general_session", False))
             if action == "show":
                 memory = load_memory()
-                result = f"# Persistent memory\n\n{memory}" if memory else "No persistent memory yet."
+                project_memory = "" if general else load_project_memory(self.project)
+                parts = []
+                if memory:
+                    parts.append(f"# Persistent memory\n\n{memory}")
+                if project_memory:
+                    parts.append(f"# Project memory\n\n{project_memory}")
+                result = "\n\n".join(parts) if parts else "No persistent memory yet."
+            elif action.split()[0] == "log":
+                from .session.memory import WorkLog, format_entry
+
+                query = action[3:].strip()
+                log = WorkLog(self.project)
+                found = log.search(query, limit=10) if query else log.recent(15)
+                result = ("# Work log\n\n" + "\n".join(format_entry(e) for e in found)
+                          if found else "No work-log entries yet.")
             elif action == "clear":
-                if MEMORY_FILE.exists():
-                    MEMORY_FILE.unlink()
+                if clear_memory(self.project, project=not general):
                     result = "Persistent memory cleared."
                 else:
                     result = "No persistent memory to clear."
@@ -1620,7 +1653,8 @@ class AppBridgeServer:
                 if len(self.engine.messages) <= 2:
                     result = "There is not enough conversation to update persistent memory yet."
                 else:
-                    current = load_memory() or "(empty — first update)"
+                    target, existing = manual_memory_target(general)
+                    current = existing or "(empty — first update)"
                     prompt = MEMORY_UPDATE_PROMPT.format(current_memory=current)
                     response, _ = self.engine.backend.chat_completion(
                         messages=self.engine.messages + [Message(role="user", content=prompt)],
@@ -1630,7 +1664,7 @@ class AppBridgeServer:
                     )
                     updated = (response.content or "").strip()
                     if updated:
-                        path = save_memory(updated)
+                        path = save_memory(updated, target)
                         result = f"Persistent memory updated at `{path}`."
                     else:
                         result = "The model returned no memory update."

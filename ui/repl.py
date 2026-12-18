@@ -383,7 +383,8 @@ SLASH_SUBCOMMANDS = {
     "/skills": [("show", "Show a skill"), ("forget", "Delete a user skill"),
                 ("doctor", "Check skill files for problems")],
     "/learn": [("auto", "Toggle auto-learning"), ("this chat", "Skill from this chat")],
-    "/memory": [("show", "Show memory"), ("clear", "Clear memory")],
+    "/memory": [("show", "Show memory"), ("log", "Work log: fixes and refactors"),
+                ("clear", "Clear memory")],
     "/plan": [("on", "Force plan on"), ("off", "Force plan off")],
 }
 
@@ -706,6 +707,7 @@ class TetherREPL:
                 set_default_verifier(llm_verifier(engine.backend))
             except Exception:
                 pass  # verification is an enhancement, never a startup blocker
+            self.codebase_model.on_refactor = self._log_moves
             try:
                 if self.codebase_model.store.count_nodes() > 0:
                     self.codebase_model.sync()  # cheap, near-instant
@@ -716,6 +718,8 @@ class TetherREPL:
             except Exception as e:
                 print(warning(f"Mental model auto-build skipped: {e}. "
                               f"Run /persistence sync to build it."))
+
+        self._print_memory_state(engine)
 
         # --continue / --resume from the CLI: restore before the first prompt.
         if resume:
@@ -896,25 +900,50 @@ class TetherREPL:
     def _handle_memory(self, parts: list[str], engine: QueryEngine) -> None:
         """Handle /memory commands."""
         from ..engine.query_engine import (
-            load_memory, save_memory, MEMORY_FILE, MEMORY_UPDATE_PROMPT, Spinner,
+            load_memory, save_memory, manual_memory_target, MEMORY_FILE,
+            MEMORY_UPDATE_PROMPT, Spinner,
         )
+        from ..session.memory import clear_memory, load_project_memory, project_memory_path
 
         subcommand = parts[1].strip().lower() if len(parts) > 1 else "update"
+        general = bool(getattr(engine, "general_session", False))
 
         if subcommand == "show":
-            memory = load_memory()
-            if memory:
-                print(f"\n  {CYAN}{BOLD}Persistent Memory{RESET} {dim(str(MEMORY_FILE))}\n")
+            sections = [("Persistent Memory", MEMORY_FILE, load_memory())]
+            if not general:
+                sections.append(
+                    ("Project Memory", project_memory_path(os.getcwd()), load_project_memory(os.getcwd())))
+            shown = False
+            for title, path, memory in sections:
+                if not memory:
+                    continue
+                shown = True
+                print(f"\n  {CYAN}{BOLD}{title}{RESET} {dim(str(path))}\n")
                 for line in memory.split("\n"):
                     print(f"  {line}")
+            if shown:
                 print()
             else:
-                print(dim("  No memory yet. Run /memory after a conversation to create it."))
+                print(dim("  No memory yet. Tether adds notes automatically as you work."))
+            return
+
+        if subcommand.split()[:1] == ["log"]:
+            from ..session.memory import WorkLog, format_entry
+            query = subcommand[3:].strip()
+            log = WorkLog(os.getcwd())
+            found = log.search(query, limit=10) if query else log.recent(15)
+            if not found:
+                print(dim("  No matching work-log entries." if query else
+                          "  The work log is empty. Tether records fixes and refactors as you work."))
+                return
+            print(f"\n  {CYAN}{BOLD}Work log{RESET} {dim(str(log.path))}\n")
+            for entry in found:
+                print(f"  {format_entry(entry)}")
+            print()
             return
 
         if subcommand == "clear":
-            if MEMORY_FILE.exists():
-                MEMORY_FILE.unlink()
+            if clear_memory(os.getcwd(), project=not general):
                 print(success("  Memory cleared."))
             else:
                 print(dim("  No memory to clear."))
@@ -925,7 +954,8 @@ class TetherREPL:
             print(dim("  Not enough conversation to update memory."))
             return
 
-        current_memory = load_memory() or "(empty — first time)"
+        target, existing = manual_memory_target(general)
+        current_memory = existing or "(empty — first time)"
 
         spinner = Spinner("Updating memory...")
         spinner.start()
@@ -946,7 +976,7 @@ class TetherREPL:
             spinner.stop()
 
         if new_memory.strip():
-            path = save_memory(new_memory)
+            path = save_memory(new_memory, target)
             print(f"\n  {GREEN}Memory updated.{RESET} {dim(str(path))}\n")
             for line in new_memory.strip().split("\n")[:15]:
                 print(f"  {DIM}{line}{RESET}")
@@ -1228,6 +1258,39 @@ class TetherREPL:
         except Exception:
             pass
 
+    def _log_moves(self, moves: list[dict]) -> None:
+        """Model hook: symbols moved between files. Citations were already
+        re-pointed; this writes the refactor into the project's work log."""
+        from ..session.memory import WorkLog
+        shown = ", ".join(f"{m['symbol']} ({m['from']} → {m['to']})" for m in moves[:6])
+        extra = f" and {len(moves) - 6} more" if len(moves) > 6 else ""
+        files = sorted({m["from"] for m in moves} | {m["to"] for m in moves})
+        WorkLog(os.getcwd()).append([{
+            "type": "refactor",
+            "summary": f"Moved {len(moves)} symbol(s) between files: {shown}{extra}",
+            "detail": "Detected from the index: same code, new location.",
+            "files": files,
+        }])
+
+    def _print_memory_state(self, engine) -> None:
+        """One line at startup saying what Tether remembers about this project,
+        so a cold start is visible instead of looking like a warm one."""
+        try:
+            if not getattr(engine, "persistent_context_enabled", False) or getattr(
+                    engine, "general_session", False):
+                return
+            from ..session.memory import memory_summary
+            counts = memory_summary(os.getcwd(), self.codebase_model)
+            if not any(counts.values()):
+                print(dim("  ○ No memory for this project yet — Tether learns as you work."))
+                return
+            parts = [f"{counts[key]} {label}" for key, label in (
+                ("beliefs", "beliefs"), ("rules", "rules"), ("notes", "notes"),
+                ("log", "work-log entries")) if counts[key]]
+            print(dim(f"  ● Memory loaded: {' · '.join(parts)}"))
+        except Exception:
+            pass
+
     def _model_build_with_bar(self, model) -> bool:
         """Cold-build the mental model with a live in-place progress bar. Shared by
         the automatic first-run build and the manual /persistence build. Returns
@@ -1331,6 +1394,9 @@ class TetherREPL:
               f"{len(s.all_edges())} edges · {len(s.all_files())} files")
         print(f"  {s.count_beliefs()} belief(s) · {len(s.all_invariants())} invariant(s) · "
               f"{len(s.all_decisions())} decision(s)")
+        for rule in model.stale_rules()[:8]:
+            text = getattr(rule, "claim", "") or getattr(rule, "reason", "")
+            print(warning(f"  needs review — cited code is gone: {text[:90]}"))
         print(dim("  /persistence build · /persistence sync · "
                   "/persistence check [files…] · /persistence ask <q>"))
 
@@ -2026,24 +2092,21 @@ class TetherREPL:
         self.history.add("turn", f"tools={result.tool_calls_made} stop={result.stop_reason}")
         # Automatic learning: one small extraction call per substantive turn,
         # in the background, so the mental model fills as a by-product of work.
-        backend = getattr(eng, "backend", None)
-        turn_messages = getattr(eng, "last_turn_messages", None)
+        # The same call files notes into persistent memory, so neither store
+        # depends on the user (or the model) remembering to write to it.
         if (
             eng is not None
-            and backend is not None
-            and callable(turn_messages)
-            and getattr(self, "codebase_model", None) is not None
-            and getattr(self.config, "codebase_model_auto_learn", True)
+            and getattr(eng, "backend", None) is not None
+            and callable(getattr(eng, "last_turn_messages", None))
             and result.stop_reason not in ("cancelled", "error", "failed")
         ):
-            model, messages = self.codebase_model, turn_messages()
+            model, cwd = getattr(self, "codebase_model", None), os.getcwd()
+            config, log = self.config, getattr(eng, "logger", None)
+            messages = eng.last_turn_messages()
 
             def _learn() -> None:
-                try:
-                    from ..core.codebase_model.learn import learn_from_turn
-                    learn_from_turn(model, backend, messages)
-                except Exception:
-                    pass
+                from ..session.memory import auto_learn
+                auto_learn(eng, config, model, messages=messages, cwd=cwd, logger=log)
 
             threading.Thread(target=_learn, daemon=True, name="tether-model-learn").start()
         tok_delta = 0

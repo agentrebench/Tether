@@ -101,7 +101,9 @@ CREATE TABLE IF NOT EXISTS invariants (
     on_conflict  TEXT,
     counterexample TEXT,
     source       TEXT,
-    created      REAL
+    created      REAL,
+    citations    TEXT DEFAULT '[]',  -- JSON list of "file @ symbol @ commit"
+    stale        INTEGER DEFAULT 0   -- a citation stopped resolving
 );
 
 CREATE TABLE IF NOT EXISTS decisions (
@@ -111,7 +113,9 @@ CREATE TABLE IF NOT EXISTS decisions (
     accepted_pattern TEXT,
     reason          TEXT,
     created         REAL,
-    archived        INTEGER
+    archived        INTEGER,
+    citations       TEXT DEFAULT '[]',
+    stale           INTEGER DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS invariant_results (
@@ -167,6 +171,20 @@ class ModelStore:
         cols = {r["name"] for r in self._conn.execute("PRAGMA table_info(nodes)")}
         if "slice_hash" not in cols:
             self._conn.execute("ALTER TABLE nodes ADD COLUMN slice_hash TEXT DEFAULT ''")
+        for table in ("invariants", "decisions"):
+            cols = {r["name"] for r in self._conn.execute(f"PRAGMA table_info({table})")}
+            if "citations" not in cols:
+                self._conn.execute(f"ALTER TABLE {table} ADD COLUMN citations TEXT DEFAULT '[]'")
+            if "stale" not in cols:
+                self._conn.execute(f"ALTER TABLE {table} ADD COLUMN stale INTEGER DEFAULT 0")
+
+    @staticmethod
+    def _citations(raw) -> list[str]:
+        try:
+            data = json.loads(raw or "[]")
+        except (TypeError, ValueError):
+            return []
+        return [c for c in data if isinstance(c, str)] if isinstance(data, list) else []
 
     # -- lifecycle ---------------------------------------------------------
     def close(self) -> None:
@@ -453,13 +471,16 @@ class ModelStore:
         with self._lock:
             self._conn.execute(
                 "INSERT INTO invariants(id, claim, check_sexpr, enforcement, confidence, "
-                "on_conflict, counterexample, source, created) VALUES(?,?,?,?,?,?,?,?,?) "
+                "on_conflict, counterexample, source, created, citations, stale) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?) "
                 "ON CONFLICT(id) DO UPDATE SET claim=excluded.claim, "
                 "check_sexpr=excluded.check_sexpr, enforcement=excluded.enforcement, "
                 "confidence=excluded.confidence, on_conflict=excluded.on_conflict, "
-                "counterexample=excluded.counterexample, source=excluded.source",
+                "counterexample=excluded.counterexample, source=excluded.source, "
+                "citations=excluded.citations, stale=excluded.stale",
                 (inv.id, inv.claim, inv.check, inv.enforcement, str(inv.confidence),
-                 inv.on_conflict, inv.counterexample, inv.source, inv.created),
+                 inv.on_conflict, inv.counterexample, inv.source, inv.created,
+                 json.dumps(list(inv.justified_by)), int(inv.stale)),
             )
             self._commit()
 
@@ -487,19 +508,21 @@ class ModelStore:
             id=r["id"], claim=r["claim"], check=r["check_sexpr"] or "",
             enforcement=r["enforcement"], confidence=conf, on_conflict=r["on_conflict"],
             counterexample=r["counterexample"] or "", source=r["source"] or "inferred",
-            created=r["created"] or 0.0)
+            created=r["created"] or 0.0, justified_by=ModelStore._citations(r["citations"]),
+            stale=bool(r["stale"]))
 
     # -- decisions ---------------------------------------------------------
     def put_decision(self, d: Decision) -> None:
         with self._lock:
             self._conn.execute(
                 "INSERT INTO decisions(id, status, detector, accepted_pattern, reason, "
-                "created, archived) VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET "
+                "created, archived, citations, stale) VALUES(?,?,?,?,?,?,?,?,?) "
+                "ON CONFLICT(id) DO UPDATE SET "
                 "status=excluded.status, detector=excluded.detector, "
                 "accepted_pattern=excluded.accepted_pattern, reason=excluded.reason, "
-                "archived=excluded.archived",
+                "archived=excluded.archived, citations=excluded.citations, stale=excluded.stale",
                 (d.id, d.status, d.detector, d.accepted_pattern, d.reason,
-                 d.created, int(d.archived)),
+                 d.created, int(d.archived), json.dumps(list(d.justified_by)), int(d.stale)),
             )
             self._commit()
 
@@ -519,7 +542,8 @@ class ModelStore:
         return Decision(
             id=r["id"], status=r["status"], detector=r["detector"] or "",
             accepted_pattern=r["accepted_pattern"] or "", reason=r["reason"] or "",
-            created=r["created"] or 0.0, archived=bool(r["archived"]))
+            created=r["created"] or 0.0, archived=bool(r["archived"]),
+            justified_by=ModelStore._citations(r["citations"]), stale=bool(r["stale"]))
 
     # -- invariant results -------------------------------------------------
     def record_invariant_result(self, inv_id: str, passed: bool, counterexample: str,

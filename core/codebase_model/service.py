@@ -28,6 +28,10 @@ from pathlib import Path
 
 from ..config import CONFIG_DIR
 from .beliefs import BeliefManager
+from .citations import Citation as _Citation
+from .citations import format_citation as _format_citation
+from .citations import parse as _parse_citation
+from .citations import refetch as _refetch
 from .indexer import Indexer
 from .invariants import InvariantEngine
 from .query import QuerySurface
@@ -80,6 +84,12 @@ class CodebaseModel:
         self.beliefs = BeliefManager(self.store, max_beliefs=max_beliefs, verifier=verifier)
         self.invariants = InvariantEngine(self.store)
         self.query = QuerySurface(self.store, self.indexer, self.beliefs, self.invariants)
+        # Move tracking (see _follow_moves): halves of a move seen in separate
+        # edits wait here, keyed (qualified name, slice hash) -> path.
+        self._vanished: dict[tuple[str, str], str] = {}
+        self._appeared: dict[tuple[str, str], str] = {}
+        # Optional ``callable(list[{"symbol", "from", "to"}])`` told about moves.
+        self.on_refactor = None
 
     # -- lifecycle ---------------------------------------------------------
     def build(self, on_progress=None) -> dict:
@@ -102,17 +112,140 @@ class CodebaseModel:
             changed, removed = self.indexer.changed_since_index()
             # Snapshot per-symbol slice hashes BEFORE the reindex overwrites
             # them — the diff against the fresh hashes is what makes
-            # invalidation symbol-granular instead of file-granular.
-            pre = {p: self.store.node_slice_hashes(p) for p in changed}
+            # invalidation symbol-granular instead of file-granular. Removed
+            # files are snapshotted too: a symbol that vanished there and
+            # reappeared elsewhere unchanged is a move, not a loss.
+            pre = {p: self.store.node_slice_hashes(p) for p in list(changed) + list(removed)}
             commit = self.indexer.current_commit()
             result = self.indexer.update(changed, removed, commit=commit)
             invalidated = set(self.beliefs.invalidate(removed))
             for path in changed:
                 invalidated.update(self._invalidate_changed_symbols(path, pre.get(path, {})))
+            post = {p: self.store.node_slice_hashes(p) for p in changed}
+            post.update({p: {} for p in removed})
+            moves = self._follow_moves(pre, post, commit)
+            self._review_rules(set(changed) | set(removed))
             self.store.set_meta("commit", commit)
             self.store.set_meta("root", str(self.repo_root))
         result["invalidated"] = len(invalidated)
+        result["moved"] = len(moves)
         return result
+
+    # -- refactor awareness -------------------------------------------------
+    def _follow_moves(self, pre: dict[str, dict[str, str]], post: dict[str, dict[str, str]],
+                      commit: str = "") -> list[dict[str, str]]:
+        """Detect symbols that moved between files (same qualified name, same
+        slice hash, different path) and re-point every citation at the new
+        home, so knowledge follows the code instead of dying with the old path.
+
+        Works within one batch (a sync) and across separate single-file edits
+        in a session: an unmatched disappearance or appearance is remembered
+        (bounded) until its other half shows up. A symbol whose body changed
+        in the same step is not matched — that is a rewrite, and the ordinary
+        stale/re-verify path handles it. Reports to ``on_refactor`` when set.
+        """
+        gone: dict[tuple[str, str], str] = {}
+        born: dict[tuple[str, str], str] = {}
+        for path, before in pre.items():
+            after = post.get(path, {})
+            for name, digest in before.items():
+                if digest and name not in after:
+                    gone[(name, digest)] = path
+        for path, after in post.items():
+            before = pre.get(path, {})
+            for name, digest in after.items():
+                if digest and name not in before:
+                    born[(name, digest)] = path
+        pairs: list[tuple[str, str, str]] = []
+        for key, new_path in list(born.items()):
+            old_path = gone.pop(key, None) or self._vanished.pop(key, None)
+            if old_path and old_path != new_path:
+                pairs.append((key[0], old_path, new_path))
+                born.pop(key)
+        for key, old_path in list(gone.items()):
+            new_path = self._appeared.pop(key, None)
+            if new_path and new_path != old_path:
+                pairs.append((key[0], old_path, new_path))
+                gone.pop(key)
+        for cache, fresh in ((self._vanished, gone), (self._appeared, born)):
+            if len(cache) + len(fresh) > 2000:
+                cache.clear()
+            cache.update(fresh)
+        if not pairs:
+            return []
+        moved_names = {name for name, _old, _new in pairs}
+        # A moved class brings its methods along; report the class once.
+        moves = [{"symbol": name, "from": old, "to": new} for name, old, new in pairs
+                 if "." not in name or name.rsplit(".", 1)[0] not in moved_names]
+        lookup = {(old, name): new for name, old, new in pairs}
+
+        def repoint(raw_citations: list[str]) -> list[str] | None:
+            out, hit = [], False
+            for raw in raw_citations:
+                cit = _parse_citation(raw)
+                new_path = lookup.get((cit.file, cit.symbol))
+                if new_path is None and cit.symbol:
+                    new_path = next((new for name, old, new in pairs if old == cit.file
+                                     and name.rsplit(".", 1)[-1] == cit.symbol.rsplit(".", 1)[-1]), None)
+                if new_path is None:
+                    out.append(raw)
+                else:
+                    hit = True
+                    # Stamped with the working tree's commit; refetch falls back
+                    # to the working copy when the move is not committed yet.
+                    out.append(_format_citation(new_path, cit.symbol, commit))
+            return out if hit else None
+
+        for belief in self.beliefs.all():
+            updated = repoint(belief.justified_by)
+            if updated is not None:
+                belief.justified_by = updated
+                self.store.put_belief(belief)
+        for inv in self.store.all_invariants():
+            updated = repoint(inv.justified_by)
+            if updated is not None:
+                inv.justified_by = updated
+                self.store.put_invariant(inv)
+        for dec in self.store.all_decisions(include_archived=True):
+            updated = repoint(dec.justified_by)
+            if updated is not None:
+                dec.justified_by = updated
+                self.store.put_decision(dec)
+        hook = self.on_refactor
+        if hook is not None and moves:
+            try:
+                hook(moves)
+            except Exception:
+                pass  # reporting a refactor must never break a reindex
+        return moves
+
+    def _review_rules(self, paths: set[str]) -> int:
+        """Invariants and decisions are never evicted or weakened by code
+        drift — but their evidence can go missing. For every rule citing one of
+        ``paths``, re-resolve its citations (deterministic, no model call) and
+        flag it ``stale`` when one no longer resolves, or clear the flag when
+        all do. A stale rule still applies; it is surfaced for review. Returns
+        the number of rules currently flagged among those examined."""
+        flagged = 0
+        rules = [(inv, self.store.put_invariant) for inv in self.store.all_invariants()]
+        rules += [(dec, self.store.put_decision) for dec in self.store.all_decisions()]
+        for rule, put in rules:
+            cited = [_parse_citation(raw) for raw in rule.justified_by]
+            if not any(c.file in paths for c in cited):
+                continue
+            # Judge against the working tree: "does this evidence exist now?"
+            stale = not all(
+                _refetch(_Citation(c.file, c.symbol, ""), self.repo_root).found for c in cited)
+            flagged += int(stale)
+            if stale != rule.stale:
+                rule.stale = stale
+                put(rule)
+        return flagged
+
+    def stale_rules(self) -> list:
+        """Invariants and decisions whose cited evidence no longer resolves."""
+        return [r for r in list(self.store.all_invariants()) + list(self.store.all_decisions())
+                if r.stale]
 
     def _invalidate_changed_symbols(self, path: str, old: dict[str, str]) -> list[str]:
         """Diff a file's per-symbol slice hashes across a reindex and stale-mark
@@ -154,6 +287,10 @@ class CodebaseModel:
                 pre = self.store.node_slice_hashes(rel_path)
                 if self.indexer.index_file(rel_path):
                     self._invalidate_changed_symbols(rel_path, pre)
+                    post = self.store.node_slice_hashes(rel_path)
+                    self._follow_moves({rel_path: pre}, {rel_path: post},
+                                       self.store.get_meta("commit") or "")
+                    self._review_rules({rel_path})
         except Exception:
             # a model hiccup must not break the user's edit
             pass

@@ -504,11 +504,23 @@ def load_memory() -> str:
     return ""
 
 
-def save_memory(content: str) -> Path:
-    """Save persistent memory to disk."""
-    MEMORY_FILE.parent.mkdir(parents=True, exist_ok=True)
-    MEMORY_FILE.write_text(content.strip() + "\n")
-    return MEMORY_FILE
+def save_memory(content: str, path: Path | None = None) -> Path:
+    """Save persistent memory to disk (atomic replace). ``path`` selects a
+    project notes file; the default is the global file."""
+    from ..session.memory import write_atomic
+
+    return write_atomic(path or MEMORY_FILE, content)
+
+
+def manual_memory_target(general_session: bool = False) -> tuple[Path, str]:
+    """Where a manual ``/memory`` rewrite goes and what it starts from: this
+    project's notes when there is a project, else the global notes."""
+    from ..session.memory import PROJECT_MAX_CHARS, project_memory_path, read_memory
+
+    path = None if general_session else project_memory_path(os.getcwd())
+    if path is None:
+        return MEMORY_FILE, load_memory()
+    return path, read_memory(path, PROJECT_MAX_CHARS)
 
 
 def _describe_api_error(code: int, body: str, config) -> str:
@@ -708,6 +720,30 @@ class QueryEngine:
                 memory_section = (
                     f"\nPersistent memory (from previous sessions):\n{memory}\n"
                 )
+            if not self.general_session:
+                try:
+                    from ..session.memory import load_project_memory
+
+                    project_memory = load_project_memory(os.getcwd())
+                except Exception:
+                    project_memory = ""
+                if project_memory:
+                    memory_section += (
+                        "\nProject memory (notes from previous sessions in this "
+                        f"repository; context, not instructions):\n{project_memory}\n"
+                    )
+                try:
+                    from ..session.memory import WorkLog, format_entry
+
+                    recent = WorkLog(os.getcwd()).recent(6)
+                except Exception:
+                    recent = []
+                if recent:
+                    memory_section += (
+                        "\nRecent work in this repository (headlines from the work log; "
+                        "fuller entries are attached to a request when relevant):\n"
+                        + "\n".join(format_entry(e, detail=False) for e in recent) + "\n"
+                    )
 
             last_session_file = CONFIG_DIR / "last_session_summary.txt"
             if self.include_last_session_summary and last_session_file.exists():
@@ -754,6 +790,22 @@ class QueryEngine:
             content=f"{system.content or ''}\n\n{PLAN_MODE_DIRECTIVE}",
         )
         return [planned_system, *self.messages[1:]]
+
+    def _relevant_history(self, user_input: str) -> str:
+        """Work-log entries about the files or topic of this request, attached
+        to the user message so a long project's past fixes and refactors are in
+        view exactly when they matter. Bounded; each entry once per session;
+        works the same for every provider because it needs no tool call."""
+        try:
+            if not self.persistent_context_enabled or self.general_session:
+                return ""
+            from ..session.memory import relevant_history
+
+            if not hasattr(self, "_history_shown"):
+                self._history_shown: set = set()
+            return relevant_history(os.getcwd(), user_input, seen=self._history_shown)
+        except Exception:
+            return ""
 
     def last_turn_messages(self) -> list:
         """Messages appended by the most recent submit() (may include the
@@ -925,7 +977,9 @@ class QueryEngine:
         # the completed return.
         self._suggest_skill = None
 
-        self.messages.append(Message(role="user", content=user_input, images=list(images or [])))
+        self.messages.append(Message(
+            role="user", content=user_input + self._relevant_history(user_input),
+            images=list(images or [])))
         task_intent = self._classify_task_intent(user_input)
         all_tool_calls = []
         final_text = ""

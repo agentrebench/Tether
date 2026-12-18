@@ -642,9 +642,10 @@ Slash commands:
 /session                                # session id + cwd
 /cd <path>                              # change working directory
 /save                                   # save session to disk
-/memory                                 # update persistent memory
-/memory show
-/memory clear
+/memory                                 # rewrite this project's notes from the conversation
+/memory show                            # global + project notes
+/memory log [query]                     # work log: past fixes, refactors, abandoned attempts
+/memory clear                           # delete global + this project's notes
 /selfcheck                              # quick compile/import smoke checks
 /selfcheck deep                         # plus the unit suite
 /selfcheck show                         # last saved selfcheck report
@@ -664,6 +665,31 @@ Slash commands:
 ```
 
 `/selfcheck` runs a fast smoke test against the current `tether` codebase in a separate subprocess. The result is saved under `~/.tether/selfcheck/`, written into persistent memory, and injected back into the running session — so the agent can fix breakages it just introduced.
+
+Notes memory updates on its own. After each substantive turn, the same
+background extraction call that feeds the codebase model also returns short
+notes — things you said or decided that no file can be cited for. Notes about
+you (preferences, working style) go to `~/.tether/memory.md` and follow you
+everywhere; notes about the repository go to `~/.tether/memory/<repo-hash>.md`
+and are only ever loaded in that repository. Both are plain markdown you can
+edit; automatic updates append dated bullets (deduplicated, size-capped,
+credential-shaped text dropped) and never rewrite what is already there. This
+works with every provider, since it reads only the finished turn. Set
+`memory_auto_update` to `false` to change notes only through `/memory`.
+
+Long projects get three more things. A per-project **work log**
+(`~/.tether/memory/<repo-hash>.worklog.jsonl`) records finished work — a bug's
+symptom, cause and fix; what a refactor moved and why; what was tried and
+abandoned. It is never loaded whole: recent headlines go in the system prompt,
+and full entries are attached to a request only when it names the same files or
+topic. When a notes file nears its size cap it is **condensed** by one model
+call rather than truncated (the previous file is kept as `.bak`, and lines
+tagged `[decision]` are always preserved). And when code **moves between
+files**, beliefs, invariants and decisions that cited it are re-pointed to the
+new location and the move is logged; a rule whose cited code is gone entirely
+is flagged for review in `/persistence`, never silently dropped. At startup the
+terminal prints what it remembers about the project, or that it is starting
+cold.
 
 The desktop starts each launch with fresh context by default. Its **Memory**
 switch, directly below Runtime, opts into disk-backed memory and project task
@@ -771,6 +797,7 @@ thinking_mode             ""        # enabled/disabled for compatible APIs
 gguf_dirs                 []        # extra dirs from `tether models add-dir`
 codebase_model_enabled    true      # persistent codebase mental model (/persistence)
 codebase_model_auto_learn true      # record cited beliefs after each substantive turn
+memory_auto_update        true      # append notes to persistent memory after each substantive turn
 ```
 
 By default Tether auto-approves read and file-edit operations so routine work doesn't get stuck behind repeated confirmation prompts. Shell commands and sub-agent launches still require approval unless you change the config.
