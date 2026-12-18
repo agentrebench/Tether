@@ -54,7 +54,9 @@ function createConversationColors(term, element) {
     }
     painted=!!provider;
   }
-  const subscriptions=[term.onRender(paint),term.onScroll(paint),term.onResize(paint)];
+  // Scrolling always ends in a render, so painting on the scroll event itself
+  // only recolored rows that still showed the previous viewport for a frame.
+  const subscriptions=[term.onRender(paint),term.onResize(paint)];
   return {
     get mode(){return mode;},get program(){return program;},
     setMode(value){if(['auto','off','claude','codex'].includes(value)){mode=value;paint();}},

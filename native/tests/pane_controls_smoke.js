@@ -72,6 +72,11 @@ window.tetherUISmoke=async first=>{
     await request('snapshot',{name:'themes'});
     $('files-hidden').click();await until(()=>row('.hidden'),'menu shows hidden files');
     row('src').click();await until(()=>row('src/main.py'),'folder expands');
+    const fileRow=row('src/main.py').getBoundingClientRect();
+    await request('testRightClick',{x:fileRow.left+fileRow.width/2,y:fileRow.top+fileRow.height/2});
+    check(document.querySelector('[role=menu][aria-label="File actions"]')&&$('file-menu-finder').textContent==='Show in Finder','native right-click on a file opens its menu');
+    document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
+    check(!document.querySelector('.context-menu'),'file menu dismisses');
     $('files-menu').click();$('files-collapse').click();check(!row('src/main.py'),'menu collapses folders');
     $('files-menu').click();check($('files-hidden').getAttribute('aria-checked')==='true','menu reflects hidden-file state');
     document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));

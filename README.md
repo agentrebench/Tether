@@ -130,9 +130,16 @@ terminal splits. Settings includes whole-app Dark, Light, Gruvbox, Dracula, and
 Solarized palettes, independent of shell prompt themes. File browsing starts
 closed; **Files** or **⌘B** opens it and closes the browser and preview again. Agents are optional;
 an interactive light appears while they think. **⌘,** opens Settings.
-Right-click any pane or use its **···** menu to move it left, right, up, or down.
+Right-click any pane or use its **···** menu to rename it or move it left, right, up, or down.
+**＋** beside the tabs or **⌘T** opens a new tab. A tab running Claude Code or Codex is labelled
+with that agent and its session title, so sessions are told apart without clicking through them.
+Double-click a session tab to name it; the name becomes the window title.
+The file tree follows the focused shell as you `cd`; turn that off in the Explorer's **···** menu.
 Drag a pane's title bar onto another pane's edge to dock it there. Explorer's
-**···** opens its folder, refresh, hidden-file, collapse, and close actions.
+**···** opens its folder, refresh, Open in Finder, hidden-file, collapse, and close actions;
+right-click a file or folder to show it in Finder or copy its path. Folders use
+colored Material-style icons, and the terminal scrollbar stays visible while
+there is history to scroll.
 Open more windows with **⌘N**. Highlighting text copies it, and ⌘C/⌘V, the Edit
 menu, and the pane's right-click menu copy and paste regardless of focus. Turn on
 **Keep shells running between launches** in Settings to run new terminals in

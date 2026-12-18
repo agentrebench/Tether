@@ -10,6 +10,9 @@
 #include <signal.h>
 #include <time.h>
 #include <libproc.h>
+#include <limits.h>
+#include <stdlib.h>
+#include <string.h>
 
 // One display window: its own WebKit page and pane layout over the shared
 // runtime. Processes belong to the window that opened them.
@@ -17,6 +20,8 @@
 @property NSWindow *window;
 @property WKWebView *web;
 @property BOOL ready;
+// Folder shown by this window's Explorer and used to start its new terminals.
+@property NSString *root;
 @end
 @implementation TetherWindow
 @end
@@ -153,10 +158,13 @@ static void on_exit(void *context, tt_session_id sid, int code) {
     [app.submenu addItemWithTitle:@"Quit Tether" action:@selector(terminate:) keyEquivalent:@"q"];
     NSMenuItem *shell = [NSMenuItem new]; [menu addItem:shell]; shell.submenu = [[NSMenu alloc] initWithTitle:@"Shell"];
     NSMenuItem *window = [shell.submenu addItemWithTitle:@"New Window" action:@selector(newWindow:) keyEquivalent:@"n"]; window.target = self;
-    for (NSArray *entry in @[@[@"New Terminal", @"new", @"t"], @[@"Split Right", @"split", @"d"],
-                             @[@"Agent", @"agent", @""], @[@"btop Monitor", @"monitor", @""], @[@"Close Pane", @"close", @"w"]]) {
+    for (NSArray *entry in @[@[@"New Tab", @"tab", @"t"], @[@"New Terminal Pane", @"new", @""], @[@"Split Right", @"split", @"d"],
+                             @[@"Agent", @"agent", @""], @[@"btop Monitor", @"monitor", @""], @[@"Close Pane", @"close", @"w"],
+                             @[@"Next Tab", @"nextTab", @"]"], @[@"Previous Tab", @"previousTab", @"["]]) {
         NSMenuItem *item = [shell.submenu addItemWithTitle:entry[0] action:@selector(shellMenu:) keyEquivalent:entry[2]];
         item.target = self; item.representedObject = entry[1];
+        // Tab switching is Shift-Command-] and -[, as in Terminal and Safari.
+        if ([entry[1] hasSuffix:@"Tab"]) item.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagShift;
     }
     NSMenuItem *edit = [NSMenuItem new]; [menu addItem:edit]; edit.submenu = [[NSMenu alloc] initWithTitle:@"Edit"];
     [edit.submenu addItemWithTitle:@"Copy" action:@selector(copy:) keyEquivalent:@"c"];
@@ -188,12 +196,17 @@ static void on_exit(void *context, tt_session_id sid, int code) {
     [self deliver:@{@"type":@"reply", @"request":request ?: @0, @"ok":@(error == nil),
                    @"result":result ?: NSNull.null, @"error":error ?: @""} to:target];
 }
+- (NSString *)rootFor:(TetherWindow *)target { return target.root ?: self.cwd; }
+static NSString *real_directory(NSString *path) {
+    char buffer[PATH_MAX];
+    return path.length && realpath(path.fileSystemRepresentation, buffer) ? [NSFileManager.defaultManager stringWithFileSystemRepresentation:buffer length:strlen(buffer)] : nil;
+}
 - (void)readFiles:(NSDictionary *)body request:(id)request to:(TetherWindow *)target {
     NSString *path = [body[@"path"] isKindOfClass:NSString.class] ? body[@"path"] : nil;
-    NSString *root = [self.cwd stringByResolvingSymlinksInPath];
+    NSString *root = [[self rootFor:target] stringByResolvingSymlinksInPath];
     if (!path || [path lengthOfBytesUsingEncoding:NSUTF8StringEncoding] >= TT_FILE_PATH ||
         [path rangeOfString:[NSString stringWithFormat:@"%C", (unichar)0]].location != NSNotFound ||
-        ![body[@"root"] isEqual:self.cwd] || self.pendingFiles >= 8) {
+        ![body[@"root"] isEqual:[self rootFor:target]] || self.pendingFiles >= 8) {
         [self reply:request result:nil error:@"Folder changed or file browser is busy. Refresh and try again." to:target]; return;
     }
     BOOL hidden = [body[@"hidden"] isKindOfClass:NSNumber.class] && [body[@"hidden"] boolValue];
@@ -227,6 +240,31 @@ static void on_exit(void *context, tt_session_id sid, int code) {
             [self reply:request result:result error:error to:target];
         });
     });
+}
+- (void)revealFile:(NSDictionary *)body request:(id)request to:(TetherWindow *)target {
+    // Finder only ever sees a real path inside the selected folder. Links and
+    // parent traversal are resolved first, so neither can point Finder elsewhere.
+    NSString *path = [body[@"path"] isKindOfClass:NSString.class] ? body[@"path"] : nil;
+    NSString *base = [self rootFor:target];
+    if (!path || ![body[@"root"] isEqual:base] || [path lengthOfBytesUsingEncoding:NSUTF8StringEncoding] >= TT_FILE_PATH ||
+        [path rangeOfString:[NSString stringWithFormat:@"%C", (unichar)0]].location != NSNotFound) {
+        [self reply:request result:nil error:@"Folder changed. Refresh the explorer and try again." to:target]; return;
+    }
+    char rootBuffer[PATH_MAX], fullBuffer[PATH_MAX];
+    const char *root = realpath(base.fileSystemRepresentation, rootBuffer);
+    NSString *joined = path.length ? [base stringByAppendingPathComponent:path] : base;
+    const char *full = root && ![path hasPrefix:@"/"] && ![path.pathComponents containsObject:@".."] ? realpath(joined.fileSystemRepresentation, fullBuffer) : NULL;
+    size_t rootLength = root ? strlen(root) : 0;
+    BOOL inside = full && strncmp(full, root, rootLength) == 0 && (rootLength == 1 || full[rootLength] == '\0' || full[rootLength] == '/');
+    if (!inside) { [self reply:request result:nil error:@"This item is unavailable or outside the selected folder." to:target]; return; }
+    NSString *resolved = [NSFileManager.defaultManager stringWithFileSystemRepresentation:full length:strlen(full)];
+    BOOL directory = NO;
+    [NSFileManager.defaultManager fileExistsAtPath:resolved isDirectory:&directory];
+    NSDictionary *result = @{@"path":resolved, @"directory":@(directory)};
+    // Smoke runs verify the resolved path without opening Finder windows.
+    BOOL shown = self.smokePath != nil || (directory ? [NSWorkspace.sharedWorkspace selectFile:nil inFileViewerRootedAtPath:resolved]
+                                                     : [NSWorkspace.sharedWorkspace selectFile:resolved inFileViewerRootedAtPath:@""]);
+    [self reply:request result:result error:shown ? nil : @"Finder could not show this item." to:target];
 }
 - (tt_session_id)spawn:(NSArray<NSString *> *)arguments cwd:(NSString *)cwd pty:(BOOL)pty defer:(BOOL)defer error:(NSString **)error {
     NSMutableDictionary *environment = [NSProcessInfo.processInfo.environment mutableCopy];
@@ -302,6 +340,25 @@ static void on_exit(void *context, tt_session_id sid, int code) {
                 session[@"program"] = program;
                 [self deliver:@{@"type":@"program", @"id":number, @"program":program} to:session[@"window"]];
             }
+            // Report the shell's directory so the Explorer can follow `cd`.
+            // Only a shell waiting at its prompt counts: a build tool or agent
+            // that changes directory while it runs must not move the file tree.
+            NSString *comm = [process hasPrefix:@"-"] ? [process substringFromIndex:1] : process;
+            BOOL atShell = foreground > 0 && (foreground == tt_runtime_child_pid(_runtime, number.unsignedLongLongValue) ||
+                [@[@"zsh", @"bash", @"sh", @"fish", @"dash", @"ksh", @"tcsh", @"csh", @"nu", @"elvish", @"xonsh"] containsObject:comm]);
+            // A subshell such as `(cd build && make)` is a fork that never exec'd;
+            // it is a running job, not the prompt, so it is skipped as well.
+            struct proc_bsdinfo info;
+            atShell = atShell && proc_pidinfo(foreground, PROC_PIDTBSDINFO, 0, &info, sizeof(info)) == (int)sizeof(info) && (info.pbi_flags & PROC_FLAG_EXEC);
+            struct proc_vnodepathinfo paths;
+            if (atShell && proc_pidinfo(foreground, PROC_PIDVNODEPATHINFO, 0, &paths, sizeof(paths)) == (int)sizeof(paths)) {
+                paths.pvi_cdir.vip_path[sizeof(paths.pvi_cdir.vip_path) - 1] = 0;
+                NSString *directory = [NSFileManager.defaultManager stringWithFileSystemRepresentation:paths.pvi_cdir.vip_path length:strlen(paths.pvi_cdir.vip_path)];
+                if (directory.length && ![session[@"cwd"] isEqual:directory]) {
+                    session[@"cwd"] = directory;
+                    [self deliver:@{@"type":@"cwd", @"id":number, @"cwd":directory} to:session[@"window"]];
+                }
+            }
         }
     }
     tt_orb_step(&_orb, now - self.lastTick); self.lastTick = now;
@@ -343,13 +400,15 @@ static void on_exit(void *context, tt_session_id sid, int code) {
         for (NSString *font in NSFontManager.sharedFontManager.availableFontFamilies)
             if ([font localizedCaseInsensitiveContainsString:@"mono"] || [font localizedCaseInsensitiveContainsString:@"nerd"])
                 if (![fonts containsObject:font] && fonts.count < 80) [fonts addObject:font];
+        target.root = self.cwd;
         [self deliver:@{@"type":@"bootstrap", @"cwd":self.cwd, @"fonts":fonts, @"orbEnabled":@(_orb.enabled), @"reducedMotion":@(_orb.reduced_motion), @"smoke":@(self.smokePath != nil), @"windows":@(self.windows.count)} to:target];
     } else if ([type isEqualToString:@"open"]) {
         NSString *kind = body[@"kind"];
         if (![@[@"shell", @"agent", @"monitor"] containsObject:kind]) { [self reply:request result:nil error:@"Unknown terminal type." to:target]; return; }
         NSMutableArray *args;
+        NSString *root = [self rootFor:target];
         if ([kind isEqualToString:@"monitor"]) args = [NSMutableArray arrayWithObject:[self.resources stringByAppendingPathComponent:@"bin/btop"]];
-        else args = [NSMutableArray arrayWithArray:@[engine, @"native-app", kind, @"--cwd", self.cwd]];
+        else args = [NSMutableArray arrayWithArray:@[engine, @"native-app", kind, @"--cwd", root]];
         NSString *theme = [body[@"theme"] isKindOfClass:NSString.class] ? body[@"theme"] : nil;
         if (theme.length && [kind isEqualToString:@"shell"] && theme.length < 1024) [args addObjectsFromArray:@[@"--theme", theme]];
         NSString *session = [body[@"session"] isKindOfClass:NSString.class] ? body[@"session"] : nil;
@@ -359,9 +418,9 @@ static void on_exit(void *context, tt_session_id sid, int code) {
             [args addObjectsFromArray:@[@"--tmux", session]];
         }
         NSString *error = nil;
-        tt_session_id opened = [self spawn:args cwd:self.cwd pty:YES defer:![kind isEqualToString:@"monitor"] error:&error];
-        if (opened) self.sessions[@(opened)] = [@{@"kind":kind, @"window":target} mutableCopy];
-        [self reply:request result:@{@"id":@(opened), @"cwd":self.cwd} error:error to:target];
+        tt_session_id opened = [self spawn:args cwd:root pty:YES defer:![kind isEqualToString:@"monitor"] error:&error];
+        if (opened) self.sessions[@(opened)] = [@{@"kind":kind, @"window":target, @"cwd":real_directory(root) ?: root} mutableCopy];
+        [self reply:request result:@{@"id":@(opened), @"cwd":root} error:error to:target];
     } else if ([type isEqualToString:@"sessions"] || [type isEqualToString:@"endSession"]) {
         NSArray *arguments = @[engine, @"native-app", @"sessions"];
         if ([type isEqualToString:@"endSession"]) {
@@ -382,6 +441,11 @@ static void on_exit(void *context, tt_session_id sid, int code) {
         [self reply:request result:text.length <= 1024 * 1024 ? text : @"" error:nil to:target];
     } else if ([type isEqualToString:@"newWindow"]) {
         [self openWindow];
+    } else if ([type isEqualToString:@"title"]) {
+        // The active session's name becomes the window title so named windows
+        // are told apart in Mission Control, the Dock, and the Window menu.
+        NSString *title = [body[@"title"] isKindOfClass:NSString.class] ? body[@"title"] : @"";
+        target.window.title = title.length && title.length <= 80 ? [NSString stringWithFormat:@"%@ — Tether", title] : @"Tether";
     } else if ([type isEqualToString:@"input"]) {
         NSString *input = [body[@"data"] isKindOfClass:NSString.class] ? body[@"data"] : @"";
         NSData *data = [input dataUsingEncoding:NSUTF8StringEncoding];
@@ -413,13 +477,25 @@ static void on_exit(void *context, tt_session_id sid, int code) {
         [self runJob:@[engine, @"native-app", save ? @"save-settings" : @"settings"] input:payload request:request to:target];
     } else if ([type isEqualToString:@"files"]) {
         [self readFiles:body request:request to:target];
+    } else if ([type isEqualToString:@"reveal"]) {
+        [self revealFile:body request:request to:target];
     } else if ([type isEqualToString:@"folder"]) {
         NSOpenPanel *panel = NSOpenPanel.openPanel; panel.canChooseDirectories = YES; panel.canChooseFiles = NO; panel.allowsMultipleSelection = NO;
         panel.directoryURL = [NSURL fileURLWithPath:self.cwd];
         [panel beginSheetModalForWindow:target.window completionHandler:^(NSModalResponse response) {
-            if (response == NSModalResponseOK) { self.cwd = panel.URL.path; [NSUserDefaults.standardUserDefaults setObject:self.cwd forKey:@"terminalDirectory"]; }
-            [self reply:request result:self.cwd error:NULL to:target];
+            if (response == NSModalResponseOK) { self.cwd = target.root = panel.URL.path; [NSUserDefaults.standardUserDefaults setObject:self.cwd forKey:@"terminalDirectory"]; }
+            [self reply:request result:[self rootFor:target] error:NULL to:target];
         }];
+    } else if ([type isEqualToString:@"follow"]) {
+        // The Explorer follows a pane's shell. The path is the one this host
+        // measured for that pane, never one supplied by the page. The chosen
+        // startup folder in preferences is left alone.
+        NSDictionary *session = self.sessions[@(sid)];
+        NSString *directory = session[@"window"] == target ? session[@"cwd"] : nil, *current = [self rootFor:target];
+        BOOL isDirectory = NO;
+        if (directory && ![real_directory(current) isEqual:directory] &&
+            [NSFileManager.defaultManager fileExistsAtPath:directory isDirectory:&isDirectory] && isDirectory) target.root = directory;
+        [self reply:request result:[self rootFor:target] error:NULL to:target];
     } else if (([type isEqualToString:@"testDrag"] || [type isEqualToString:@"testRightClick"] || [type isEqualToString:@"testHover"]) && self.smokePath) {
         // Native input regression only: route mouse events through Cocoa and
         // WebKit, including hit testing and pointer capture (never DOM stubs).

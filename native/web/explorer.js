@@ -1,7 +1,44 @@
 'use strict';
 
+// Material-style folder icons: well-known folder names get the colors people
+// know from editors; everything else uses one neutral tone. Names are only
+// matched, never rendered into the SVG.
+const folderColors = {
+  src:'#4fc3f7', source:'#4fc3f7', lib:'#4fc3f7', app:'#4fc3f7', include:'#4fc3f7', core:'#4fc3f7', engine:'#4fc3f7',
+  test:'#ffca28', tests:'#ffca28', spec:'#ffca28', specs:'#ffca28', __tests__:'#ffca28', e2e:'#ffca28', fixtures:'#ffca28', fixture:'#ffca28',
+  docs:'#42a5f5', doc:'#42a5f5', documentation:'#42a5f5', man:'#42a5f5',
+  node_modules:'#8bc34a', vendor:'#8bc34a', third_party:'#8bc34a', 'site-packages':'#8bc34a', '.venv':'#8bc34a', venv:'#8bc34a', env:'#8bc34a',
+  '.git':'#f4511e', '.github':'#f4511e', '.gitlab':'#f4511e', '.hg':'#f4511e', '.svn':'#f4511e',
+  build:'#a1887f', dist:'#a1887f', out:'#a1887f', target:'#a1887f', bin:'#a1887f', obj:'#a1887f', release:'#a1887f', debug:'#a1887f',
+  scripts:'#26a69a', script:'#26a69a', tools:'#26a69a', tool:'#26a69a', utils:'#26a69a', util:'#26a69a',
+  config:'#ab47bc', '.config':'#ab47bc', configs:'#ab47bc', settings:'#ab47bc', etc:'#ab47bc',
+  assets:'#ec407a', static:'#ec407a', public:'#ec407a', images:'#ec407a', img:'#ec407a', media:'#ec407a', fonts:'#ec407a', icons:'#ec407a',
+  native:'#7e57c2', macos:'#7e57c2', ios:'#7e57c2', android:'#7e57c2', desktop:'#7e57c2', web:'#29b6f6', ui:'#29b6f6', views:'#29b6f6', components:'#29b6f6',
+  data:'#8d6e63', db:'#8d6e63', database:'#8d6e63', cache:'#8d6e63', '.cache':'#8d6e63', tmp:'#8d6e63', temp:'#8d6e63', logs:'#8d6e63', log:'#8d6e63', session:'#8d6e63', sessions:'#8d6e63',
+  '.claude':'#83e1c2', '.codex':'#83e1c2', agents:'#83e1c2', agent:'#83e1c2', prompts:'#83e1c2'
+};
+const folderShapes = {
+  closed:[['M2 6a2 2 0 0 1 2-2h5.2l2 2H20a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z', '1'], ['M2 9h20v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z', '.2', '#fff']],
+  open:[['M2 6a2 2 0 0 1 2-2h5.2l2 2H20a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z', '.55'], ['M5.6 10h16.4a1 1 0 0 1 .96 1.28l-2.2 7.5A1.6 1.6 0 0 1 19.2 20H2.4z', '1']]
+};
+function folderColor(name) {
+  const key = name.toLowerCase();
+  return Object.hasOwn(folderColors, key) ? folderColors[key] : key.startsWith('.') ? '#78909c' : '#90a4ae';
+}
+function folderIcon(name, open) {
+  const icon = document.createElement('span'); icon.className = 'folder-icon';
+  icon.dataset.state = open ? 'open' : 'closed'; icon.style.color = folderColor(name);
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); svg.setAttribute('viewBox', '0 0 24 24');
+  for (const [d, opacity, fill] of folderShapes[open ? 'open' : 'closed']) {
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', d); path.setAttribute('opacity', opacity); path.setAttribute('fill', fill || 'currentColor'); svg.append(path);
+  }
+  icon.append(svg);
+  return icon;
+}
+
 // Local display only. Paths and file contents are text, never markup or code.
-function createExplorer({request, chooseFolder, focusTerminal}) {
+function createExplorer({request, chooseFolder, focusTerminal, copyText = () => {}, menuItems = () => []}) {
   const get = id => document.getElementById(id);
   const tree = get('file-tree'), panel = get('file-viewer');
   const highlighter = createSourceHighlighter();
@@ -12,6 +49,7 @@ function createExplorer({request, chooseFolder, focusTerminal}) {
   const join = (parent, name) => parent ? `${parent}/${name}` : name;
   const parent = path => path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
   const report = message => { get('files-status').textContent = message; };
+  const absolute = path => path ? `${root.replace(/\/+$/, '')}/${path}` : root;
 
   function render(focus = false) {
     const scroll = tree.scrollTop;
@@ -39,12 +77,13 @@ function createExplorer({request, chooseFolder, focusTerminal}) {
       if (row.directory) button.setAttribute('aria-expanded', String(expanded.has(row.path)));
       const chevron = document.createElement('span'); chevron.className = 'file-chevron'; chevron.setAttribute('aria-hidden', 'true');
       chevron.textContent = row.directory ? (expanded.has(row.path) ? '⌄' : '›') : '';
-      const icon = document.createElement('span'); icon.className = row.directory ? 'folder-icon' : 'file-icon';
-      icon.setAttribute('aria-hidden', 'true'); icon.textContent = row.directory ? '▱' : row.symlink ? '↗' : sourceType(row.name)[2];
-      if(!row.directory)icon.title=sourceType(row.name)[1];
+      const icon = row.directory ? folderIcon(row.name, expanded.has(row.path)) : document.createElement('span');
+      if (!row.directory) { icon.className = 'file-icon'; icon.textContent = row.symlink ? '↗' : sourceType(row.name)[2]; icon.title = sourceType(row.name)[1]; }
+      icon.setAttribute('aria-hidden', 'true');
       const name = document.createElement('span'); name.className = 'file-name'; name.textContent = clean(row.name);
       button.title = clean(row.path); button.append(chevron, icon, name);
       button.onclick = () => { selected = row.path; void activate(row); };
+      button.oncontextmenu = event => { event.preventDefault(); event.stopPropagation(); button.focus({preventScroll:true}); rowMenu(row, button, event); };
       button.onfocus = () => {
         selected = row.path;
         selectButton(button);
@@ -151,6 +190,21 @@ function createExplorer({request, chooseFolder, focusTerminal}) {
     }
   }
 
+  // Finder only ever receives a path the host resolved inside the selected
+  // folder; the host refuses links and traversal that leave it.
+  async function reveal(path) {
+    try { const result = await request('reveal', {root, path}); report(''); return result; }
+    catch (error) { report(error.message); return null; }
+  }
+  function rowMenu(row, button, event) {
+    const open = expanded.has(row.path);
+    showMenu({label:'File actions', x:event?.clientX, y:event?.clientY, anchor:event ? undefined : button, items:[
+      {id:'file-menu-finder', label:row.directory ? 'Open in Finder' : 'Show in Finder', action:() => void reveal(row.path)},
+      {id:'file-menu-open', label:row.directory ? (open ? 'Collapse folder' : 'Expand folder') : 'Open preview', action:() => { selected = row.path; void activate(row); }},
+      {id:'file-menu-copy', label:'Copy path', action:() => copyText(absolute(row.path))},
+      {id:'file-menu-copy-relative', label:'Copy relative path', action:() => copyText(row.path)}
+    ]});
+  }
   function closePreview() {
     highlighter.cancel(); ++previewRequest; previewPath = null; panel.hidden = true; get('file-content').replaceChildren(); focusTerminal();
   }
@@ -185,6 +239,7 @@ function createExplorer({request, chooseFolder, focusTerminal}) {
     } else if (['ArrowRight','Enter',' '].includes(event.key) && row) void activate(row, event.key === 'ArrowRight');
     else if (event.key === 'Escape') focusTerminal();
     else if (event.key === 'F5') void refresh();
+    else if ((event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) && row) rowMenu(row, tree.children[index], null);
     else return;
     event.preventDefault(); event.stopPropagation();
   };
@@ -198,11 +253,13 @@ function createExplorer({request, chooseFolder, focusTerminal}) {
     showMenu({anchor,label:'Explorer actions',items:[
       {id:'files-menu-folder',label:'Open folder…',action:chooseFolder},
       {id:'files-menu-refresh',label:'Refresh files',action:()=>void refresh()},
+      {id:'files-menu-finder',label:'Open in Finder',action:()=>void reveal('')},
       {id:'files-hidden',label:'Show hidden files',checked:hidden,action:()=>{hidden=!hidden;void refresh();}},
+      ...menuItems(),
       {id:'files-collapse',label:'Collapse folders',action:()=>{expanded.clear();expanded.add('');render(true);}},
       {id:'files-menu-close',label:'Close Files',action:toggle}
     ]});
   };
   get('file-close').onclick = closePreview;
-  return {setRoot, toggle, refresh, preview};
+  return {setRoot, toggle, refresh, preview, reveal};
 }

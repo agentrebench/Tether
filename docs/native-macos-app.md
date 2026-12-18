@@ -13,7 +13,25 @@ model server is needed to use the terminal.
   Enter sends; Alt+Enter adds a newline. Slash completion, history, cancellation,
   and approvals retain their existing behavior. Chat colors follow the app palette.
 
-- **Terminal (+ / ⌘T)**, **Agent**, and **Monitor** open resizable panes in the
+- **Tabs.** **＋** beside the tabs at the top (or **Shell → New Tab**, **⌘T**)
+  opens a new session tab with its own shell; the other tabs keep running.
+  **⇧⌘]** and **⇧⌘[** switch tabs. An unnamed tab is labelled by the agent
+  running in it: **Claude** or **Codex** when that CLI is the foreground
+  program of one of its panes (the focused pane first), followed by the
+  session title the CLI sets, for example *Claude · Fix login bug*; **Agent**
+  for a Tether Agent pane. Untitled tabs running the same agent are numbered
+  (*Claude*, *Claude 2*). The label returns to *Session* when the agent exits,
+  and a name you give the tab always takes precedence.
+- **Files follow the terminal.** When the focused pane's shell changes
+  directory, the Explorer, the footer path, and the folder new terminals start
+  in move with it; switching tabs or panes shows that shell's folder. Only a
+  shell waiting at its prompt is followed, so an agent, a build, or a subshell
+  such as `(cd build && make)` never moves the tree. Each window follows its
+  own panes. **Open folder…** still sets the folder remembered for the next
+  launch; following does not change it. Turn it off with **Follow terminal
+  directory** in the Explorer's **···** menu. Saved tmux shells are not
+  followed, because tmux owns their shell process.
+- **Terminal**, **Agent**, and **Monitor** open resizable panes in the
   current session. Terminals and agents split beside the focused pane when it is
   wide, or below it when it is narrow. Monitor docks below the session to give
   its dashboard more room. **⌘D** explicitly splits right; the split menu
@@ -27,7 +45,16 @@ model server is needed to use the terminal.
   During divider dragging the text grid stays stable; it fits the new space on
   release. App-window resizing settles for 120 ms before resizing the PTY.
   Click a pane to focus it; **⌘W** closes the focused pane. The session's top
-  close button closes all of its panes. Shell history, completion, job control, Ctrl+C, terminal editors,
+  close button closes all of its panes.
+- **Naming.** Double-click a session tab, or right-click it and choose
+  **Rename session…**, to name the session inline; Enter saves, Escape
+  cancels, and an empty name restores *Session*. The active session's name
+  becomes the window title, so named windows are told apart in Mission
+  Control and the Window menu. **Rename pane…** in a pane's **···** or
+  right-click menu names that pane; the title keeps its kind icon and the
+  footer shows the name beside the pane's role. Names are plain text up to 40
+  characters and never reach the PTY. Saved tmux shells remember their names
+  across launches; other names last for the session. Shell history, completion, job control, Ctrl+C, terminal editors,
   and fullscreen programs run through a real PTY.
   In short panes the Agent picker keeps its logo and moving light while trimming
   secondary text. btop's full dashboard needs at least 80 columns × 24 rows;
@@ -81,8 +108,17 @@ model server is needed to use the terminal.
 - File browsing starts closed and does not list folders until requested.
   **Files** or **⌘B** opens the Explorer sidebar; pressing it again closes the
   sidebar and any file preview, giving the space back to the terminal.
-  Explorer's **···** opens a menu with Open folder, Refresh files, Show hidden
-  files, Collapse folders, and Close Files. Escape dismisses the menu.
+  Explorer's **···** opens a menu with Open folder, Refresh files, Open in
+  Finder (the root), Show hidden files, Collapse folders, and Close Files.
+  Right-click any row, or press Shift+F10 on the selected row, for **Show in
+  Finder** (files) or **Open in Finder** (folders), Open preview or
+  Expand/Collapse folder, **Copy path**, and **Copy relative path**. The host
+  resolves the path before Finder sees it and refuses links or traversal that
+  leave the selected folder; nothing is opened with another application.
+  Escape dismisses either menu and returns focus to the row or button.
+  Folders use Material-style icons: well-known names (`src`, `tests`, `docs`,
+  `node_modules`, `.git`, `build`, `scripts`, `config`, `assets`, …) are
+  colored like editor icon themes and switch to an open shape when expanded.
   Click a folder to expand it,
   or a file to open its read-only preview above the terminal. Arrow keys navigate
   the tree; Right expands or enters a folder, Left collapses or returns to its
@@ -97,9 +133,13 @@ model server is needed to use the terminal.
   root; absolute paths must be inside it. Paths outside that root, parent
   traversal, and symbolic links remain blocked. Plain terminal output retains
   the colors supplied by the running program.
-- The terminal scrollbar is hidden until the pointer reaches its right edge;
-  its hit area remains available, and its thumb can be dragged through scrollback.
-  Explorer and file-preview scrollbars also appear on hover. Fullscreen CLI
+- The terminal scrollbar shows a faint thumb whenever the pane has scrollback,
+  becomes fully visible while viewing history or when the pointer reaches its
+  right edge, and its thumb can be dragged through scrollback. Fullscreen
+  programs on the alternate screen have no history and show no thumb.
+  Conversation colors are applied after each render rather than on the scroll
+  event, so rows no longer flash the previous viewport's colors mid-scroll.
+  Explorer and file-preview scrollbars appear on hover. Fullscreen CLI
   applications can own their own scrollback; the terminal bar represents only
   the history those applications leave in the terminal buffer.
 - Running the native `claude` or `codex` executable in a shell pane automatically
@@ -291,7 +331,10 @@ python scripts/test_native_explorer.py --build build/native/sanitize \
 Build with `TETHER_MACOS_APP=ON` for these tests. Output directories must be new.
 Reports include native reads, inert HTML, hidden files, keyboard browsing,
 binary/large files, a running shell beside the preview, and delayed-response
-races. Each run saves `report.json.explorer.png` for visual review.
+races, plus the row context menu: Finder paths resolved by the host (smoke runs
+verify the resolved path without opening Finder), refusal of symlinks, parent
+traversal, absolute and missing paths, Copy path through the pasteboard,
+Shift+F10, and open/closed material folder icons. Each run saves `report.json.explorer.png` for visual review.
 
 ## Workbench checks
 
@@ -349,8 +392,10 @@ the first window's shell still answers. Saved tmux sessions are covered by
 a session on a private socket without touching the user's tmux server.
 
 `--pane-controls` exercises native Cocoa right-clicks and title-bar drags,
-movement of existing Terminal/Agent/Monitor processes to all four edges, and
-Explorer menu actions. An isolated Codex authentication fixture enters the real
+movement of existing Terminal/Agent/Monitor processes to all four edges,
+Explorer menu actions, and a native right-click on a file row. It opens a
+Monitor pane, so the build directory's app needs `Contents/Resources/bin/btop`
+(copy it from a packaged build or use `--packaged`). An isolated Codex authentication fixture enters the real
 compact REPL without making a model request. It checks that repeated divider
 resizes cause one grid change per release, retain the draft without ghost
 copies, preserve command input, and keep the grid inside its visible box. Run
@@ -358,8 +403,23 @@ with `--small` as well to check the minimum window size. Python handshake bounds
 duplicate preparation, cancellation, and opt-in behavior are covered by
 `tests/test_native_resize.py`.
 
+`--conversation --script tabs_smoke.js` covers tabs: the new-tab button's
+position and behavior, the New Tab and Next/Previous Tab commands, labels
+following the foreground-process fixture, a simulated OSC session title,
+numbering, manual-name precedence, and the label clearing when the fixture exits.
+
+`--script follow_smoke.js` covers the Explorer following a real shell: `cd` in
+and out, an idle shell and a subshell job leaving the tree alone, per-tab
+folders, a new tab starting in the followed folder, and the menu switch.
+
+`--script rename_smoke.js` covers session and pane naming: the inline field
+opened by double-click and by both context menus, Enter/Escape, trimming and
+control-character removal, default restoration on an empty name, the footer and
+close-button labels, name persistence for saved tmux shells, and that no rename
+keystroke reaches the shell.
+
 `--conversation` checks native foreground-process detection with an isolated
-PTY fixture, hover/drag scrollbar behavior, theme switching, the per-pane color
+PTY fixture, resting/hover/history scrollbar visibility and thumb dragging, theme switching, the per-pane color
 override, alternate-screen rendering, and returning to the shell. It also
 replays conversation paint captured from Claude Code 2.1.307 and Codex 0.160.0
 resuming generated local transcripts. The captures and tests make no model

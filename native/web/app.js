@@ -5,7 +5,7 @@ const $ = id => document.getElementById(id);
 const send = body => window.webkit.messageHandlers.tether.postMessage(body);
 const requests = new Map(), panes = new Map(), tabs = [];
 let requestID = 0, tabID = 0, activeTab, activePane, boot, settings, selectedTheme;
-let previewPane, previewSettings, orb, noticeTimer, windowCount = 1;
+let previewPane, previewSettings, orb, noticeTimer, windowCount = 1, windowTitle = '';
 let appearance = {font: 'Tether Mono', size: 14, theme:'tether', copyOnSelect:true, persist:false};
 try { Object.assign(appearance, JSON.parse(localStorage.getItem('appearance') || '{}')); } catch (_) {}
 if (!Number.isFinite(appearance.size) || appearance.size < 11 || appearance.size > 24) appearance.size = 14;
@@ -57,15 +57,28 @@ function scheduleFit(){clearTimeout(fitTimer);if(!layoutDragging())fitTimer=setT
 document.addEventListener('layoutdragstart',()=>{clearTimeout(fitTimer);dismissMenu();});
 document.addEventListener('layoutdragend',()=>requestAnimationFrame(fitAll));
 const observer = new ResizeObserver(scheduleFit); observer.observe($('workspace'));
+// The Explorer follows the focused pane's shell as it changes directory. The
+// host measures the directory itself; the page only names which pane to follow.
+async function followPane(pane) {
+  if (!followTerminal || !pane?.cwd || pane !== activePane || pane.cwd === boot.cwd) return;
+  const path = await request('follow', {id:pane.id});
+  if (typeof path !== 'string' || path === boot.cwd) return;
+  boot.cwd = path; $('cwd').textContent = path; await explorer.setRoot(path);
+}
 function focusPane(pane) {
+  const changed = pane !== activePane;
   activePane = pane;
   if (pane) pane.tab.activePane = pane;
   for (const item of panes.values()) item.element.classList.toggle('focused', item === pane);
-  $('terminal-status').textContent = pane ? (pane.kind === 'agent' ? 'Tether agent' : pane.kind === 'monitor' ? 'btop' : pane.session ? 'Shell · saved (tmux)' : 'Shell') : '';
+  refreshTabs();
+  const role = pane ? (pane.kind === 'agent' ? 'Tether agent' : pane.kind === 'monitor' ? 'btop' : pane.session ? 'Shell · saved (tmux)' : 'Shell') : '';
+  $('terminal-status').textContent = pane?.name ? `${pane.name} · ${role}` : role;
   updatePreview();
+  if (changed && pane) attempt(() => followPane(pane));
 }
 function selectTab(tab) {
-  activeTab = tab;
+  activeTab = tab; setWindowTitle(tab.name||tab.auto||'');
+  tab.button.scrollIntoView({block:'nearest',inline:'nearest'});
   tabs.forEach(item => { item.element.hidden = item !== tab; item.button.classList.toggle('active', item === tab); item.label.setAttribute('aria-selected', String(item === tab)); });
   const pane = panes.has(tab.activePane?.id) ? tab.activePane : [...panes.values()].find(item => item.tab === tab);
   focusPane(pane); updatePreview(); requestAnimationFrame(() => { fitAll(); pane?.term.focus(); });
@@ -78,12 +91,110 @@ function makeTab(kind) {
   const element = document.createElement('section'); element.className = 'tab-content';
   const button = document.createElement('div'); button.className = 'tab';
   const label = document.createElement('button'); label.className = 'tab-name'; label.setAttribute('role', 'tab');
-  label.textContent = 'Session';
-  const close = document.createElement('button'); close.textContent = '×'; close.className = 'tab-close'; close.setAttribute('aria-label', 'Close session');
-  const tab = {id:++tabID, element, button, label};
+  label.title = 'Double-click to rename · right-click for session actions';
+  const close = document.createElement('button'); close.textContent = '×'; close.className = 'tab-close';
+  const tab = {id:++tabID, element, button, label, close, name:'', auto:''};
   label.onclick = () => selectTab(tab); close.onclick = () => closeTab(tab);
+  label.ondblclick = event => {event.preventDefault(); renameTab(tab);};
+  button.oncontextmenu = event => tabMenu(tab,event);
   button.append(label,close); $('tabs').append(button); $('workspace').append(element); tabs.push(tab);
+  setTabName(tab,'');
   return tab;
+}
+// Names are plain text: control characters are dropped, length is bounded, and
+// they only ever reach textContent, the window title, and localStorage.
+function cleanName(value) { return String(value ?? '').replace(/[\u0000-\u001f\u007f]/g,'').replace(/\s+/g,' ').trim().slice(0,40); }
+function setTabName(tab, name) {
+  tab.name = cleanName(name);
+  refreshTabs();
+}
+function setWindowTitle(title) { if (title !== windowTitle) { windowTitle = title; send({type:'title',title}); } }
+// An unnamed session is labelled by the agent running in it, so tabs are told
+// apart at a glance. Claude Code and Codex are recognised by the host from the
+// pane's foreground process; the topic is whatever title that program set.
+const agentNames = {claude:'Claude', codex:'Codex'};
+function paneAgent(pane) {
+  if (pane.kind === 'agent') return 'Agent';
+  const agent = agentNames[pane.conversation?.program];
+  if (!agent) return '';
+  const topic = cleanName(String(pane.termTitle || '').slice(0,200).replace(/^[^\p{L}\p{N}]+/u,''));
+  return topic && !/^(claude( code)?|codex)$/i.test(topic) ? cleanName(`${agent} · ${topic}`) : agent;
+}
+function tabAgent(tab) {
+  const focused = panes.has(tab.activePane?.id) ? paneAgent(tab.activePane) : '';
+  if (focused) return focused;
+  for (const pane of panes.values()) if (pane.tab === tab) { const agent = paneAgent(pane); if (agent) return agent; }
+  return '';
+}
+function refreshTabs() {
+  const seen = new Map();
+  for (const tab of tabs) {
+    const agent = tabAgent(tab);
+    let auto = tab.name ? '' : agent;
+    // Two sessions running the same agent with no topic yet are numbered.
+    if (auto) { const count = (seen.get(auto) || 0) + 1; seen.set(auto, count); if (count > 1) auto = `${auto} ${count}`; }
+    tab.auto = auto;
+    const shown = tab.name || auto || 'Session';
+    tab.button.classList.toggle('agent', !!agent);
+    if (tab.label.textContent !== shown) { tab.label.textContent = shown; tab.close.setAttribute('aria-label', 'Close ' + (tab.name || auto || 'session')); }
+    if (tab === activeTab) setWindowTitle(tab.name || auto);
+  }
+}
+function stepTab(offset) { if (tabs.length > 1 && activeTab) selectTab(tabs[(tabs.indexOf(activeTab) + offset + tabs.length) % tabs.length]); }
+let paneNames={};try{paneNames=JSON.parse(localStorage.getItem('paneNames')||'{}')||{};}catch(_){}
+if(typeof paneNames!=='object'||Array.isArray(paneNames))paneNames={};
+function paneIcon(pane) { return pane.kind === 'agent' ? '✦' : pane.kind === 'monitor' ? '▥' : pane.previewing ? '◈' : '⌘'; }
+function defaultPaneName(pane) { return pane.kind === 'agent' ? 'Agent' : pane.kind === 'monitor' ? 'Monitor' : pane.session ? 'Terminal · saved' : 'Terminal'; }
+function setPaneName(pane, name) {
+  pane.name = cleanName(name);
+  const shown = pane.name || defaultPaneName(pane);
+  pane.title.textContent = `${paneIcon(pane)} ${shown}`;
+  pane.close.setAttribute('aria-label', 'Close ' + shown + ' pane');
+  if (pane === activePane) focusPane(pane);
+  // Saved shells come back by tmux session name, so their names come back too.
+  if (pane.session) {
+    if (pane.name) paneNames[pane.session] = pane.name; else delete paneNames[pane.session];
+    const keep = Object.keys(paneNames).slice(-64);
+    paneNames = Object.fromEntries(keep.map(key => [key, paneNames[key]]));
+    try { localStorage.setItem('paneNames', JSON.stringify(paneNames)); } catch (_) {}
+  }
+}
+// Edits a name in place: Enter saves, Escape cancels, clicking elsewhere saves.
+// An empty name restores the default. Keys go to the field, never the PTY.
+function editName({anchor, current, placeholder, label, commit}) {
+  // The field sits beside the hidden label: a form control inside a <button> is
+  // not focusable in WebKit. The anchor comes back exactly as it was.
+  const existing = anchor.nextElementSibling;
+  if (existing?.classList.contains('rename-field')) { existing.focus(); return existing; }
+  const input = document.createElement('input'); input.className = 'rename-field'; input.value = current; input.placeholder = placeholder;
+  input.maxLength = 40; input.setAttribute('aria-label', label); input.spellcheck = false; input.autocomplete = 'off';
+  anchor.hidden = true; anchor.insertAdjacentElement('afterend', input);
+  let done = false;
+  const finish = save => {
+    if (done) return; done = true;
+    const value = save ? cleanName(input.value) : null;
+    input.remove(); anchor.hidden = false;
+    if (value !== null) commit(value);
+    activePane?.term.focus();
+  };
+  input.onkeydown = event => {
+    event.stopPropagation();
+    if (event.key === 'Enter') { event.preventDefault(); finish(true); }
+    else if (event.key === 'Escape') { event.preventDefault(); finish(false); }
+  };
+  input.onblur = () => finish(true);
+  for (const type of ['pointerdown','dblclick','contextmenu']) input.addEventListener(type, event => event.stopPropagation());
+  input.focus(); input.select();
+  return input;
+}
+function renameTab(tab) { dismissMenu(); return editName({anchor:tab.label, current:tab.name, placeholder:tab.auto||'Session', label:'Session name', commit:name => setTabName(tab,name)}); }
+function renamePane(pane) { dismissMenu(); return editName({anchor:pane.title, current:pane.name, placeholder:defaultPaneName(pane), label:'Pane name', commit:name => setPaneName(pane,name)}); }
+function tabMenu(tab, event) {
+  event?.preventDefault(); event?.stopPropagation(); selectTab(tab);
+  showMenu({label:'Session actions', x:event?.clientX, y:event?.clientY, items:[
+    {id:'tab-rename', label:'Rename session…', action:()=>renameTab(tab)},
+    {id:'tab-close', label:'Close session', action:()=>closeTab(tab)}
+  ]});
 }
 function maximizePane(pane, maximize = !pane.element.classList.contains('maximized-pane')) {
   pane.tab.element.classList.toggle('maximized', maximize);
@@ -127,6 +238,7 @@ function paneMenu(pane, event, anchor) {
   showMenu({label:'Pane actions',anchor,x:event?.clientX,y:event?.clientY,items:[
     {id:'pane-copy',label:'Copy',disabled:!pane.term.hasSelection(),action:()=>{copySelection(pane);pane.term.focus();}},
     {id:'pane-paste',label:'Paste',action:()=>attempt(async()=>{const text=await request('clipboardText');if(text)pane.term.paste(text);pane.term.focus();})},
+    {id:'pane-rename',label:'Rename pane…',action:()=>renamePane(pane)},
     ...['left','right','up','down'].map(direction=>({id:'pane-move-'+direction,label:'Move '+direction,disabled:alone,action:()=>movePane(pane,direction)})),
     ...(pane.kind==='shell'?[{label:'Conversation colors…',action:()=>showMenu({label:'Conversation colors',anchor:pane.element.querySelector('.pane-menu'),items:[
       ...[['auto','Automatic (Claude / Codex)'],['claude','Claude Code'],['codex','Codex'],['off','Original CLI colors']].map(([value,label])=>({id:'chat-colors-'+value,label,checked:pane.conversation.mode===value,action:()=>{pane.conversation.setMode(value);pane.term.focus();}}))
@@ -163,7 +275,7 @@ function enablePaneDrag(pane, heading) {
   }
   function cancel(event){if(event.key==='Escape'){event.preventDefault();event.stopPropagation();end();}}
   heading.addEventListener('pointerdown',event=>{
-    if(event.button!==0||event.target.closest('button')||pane.tab.element.classList.contains('maximized')||drag)return;
+    if(event.button!==0||event.target.closest('button,input')||pane.tab.element.classList.contains('maximized')||drag)return;
     event.preventDefault();focusPane(pane);drag={id:event.pointerId,x:event.clientX,y:event.clientY};
     document.addEventListener('pointermove',move,true);document.addEventListener('pointerup',end,true);document.addEventListener('pointercancel',end,true);document.addEventListener('keydown',cancel,true);window.addEventListener('blur',end);
     // Keep receiving events outside the title bar. elementFromPoint still finds
@@ -206,13 +318,12 @@ async function openPane(kind = 'shell', split = 'auto', theme, restore) {
   const element = document.createElement('div'); element.className = 'pane';
   const heading = document.createElement('div'); heading.className = 'pane-heading';
   const title = document.createElement('span'); title.className = 'pane-title';
-  title.textContent = kind === 'agent' ? '✦ Agent' : kind === 'monitor' ? '▥ Monitor' : session ? '⌘ Terminal · saved' : '⌘ Terminal';
-  heading.title=session?'Kept running by tmux between launches · drag to move · right-click for pane actions':'Drag to move · right-click for pane actions';
+  heading.title=session?'Kept running by tmux between launches · drag to move · right-click to rename or move':'Drag to move · right-click to rename or move';
   const menu=document.createElement('button');menu.className='pane-menu';menu.textContent='···';menu.title='Move or manage pane';menu.setAttribute('aria-label',menu.title);menu.setAttribute('aria-haspopup','menu');menu.setAttribute('aria-expanded','false');
   const maximize = document.createElement('button'); maximize.textContent = '□'; maximize.className = 'pane-maximize';
   maximize.title = 'Maximize pane'; maximize.setAttribute('aria-label', maximize.title); maximize.setAttribute('aria-pressed', 'false');
   const close = document.createElement('button'); close.textContent = '×'; close.className = 'pane-close';
-  close.title = 'Close pane · ⌘W'; close.setAttribute('aria-label', 'Close '+title.textContent.slice(2)+' pane');
+  close.title = 'Close pane · ⌘W';
   heading.append(title,menu,maximize,close); element.append(heading);
   const container = document.createElement('div'); container.className = 'terminal-container'; element.append(container);
   if (target && !panes.has(target.id)) { send({type:'close',id:result.id}); throw new Error('The target pane was closed. Try splitting again.'); }
@@ -231,7 +342,8 @@ async function openPane(kind = 'shell', split = 'auto', theme, restore) {
     // Option-drag selects locally even when a program (tmux, vim) owns the mouse.
     macOptionClickForcesSelection:true});
   const fit = new FitAddon.FitAddon(); term.loadAddon(fit); term.open(container);
-  const pane = {id:result.id,kind,term,fit,tab,element,title,maximize,closed:false,session:session||undefined}; panes.set(pane.id,pane);
+  const pane = {id:result.id,kind,term,fit,tab,element,title,maximize,close,closed:false,session:session||undefined,name:'',cwd:typeof result.cwd==='string'?result.cwd:''}; panes.set(pane.id,pane);
+  setPaneName(pane, session && typeof paneNames[session] === 'string' ? paneNames[session] : '');
   // Highlighting copies: the selection reaches the pasteboard through the host,
   // independent of which element has keyboard focus.
   term.onSelectionChange(()=>{clearTimeout(pane.copyTimer);if(appearance.copyOnSelect&&term.hasSelection())pane.copyTimer=setTimeout(()=>copySelection(pane),150);});
@@ -242,11 +354,15 @@ async function openPane(kind = 'shell', split = 'auto', theme, restore) {
     return true;
   });
   pane.conversation=createConversationColors(term,element);
+  // The scrollbar stays visible while there is history, and fully opaque while
+  // viewing it; fullscreen programs on the alternate buffer have no history.
+  const trackScroll=()=>{const buffer=term.buffer.active;element.classList.toggle('has-history',buffer.length>term.rows);element.classList.toggle('scrolled-back',buffer.viewportY<buffer.baseY);};
+  term.onScroll(trackScroll);term.onResize(trackScroll);term.buffer.onBufferChange(trackScroll);
   menu.onclick=event=>paneMenu(pane,event,menu);
   element.addEventListener('contextmenu',event=>paneMenu(pane,event),true);
   enablePaneDrag(pane,heading);
   maximize.onclick = () => maximizePane(pane); close.onclick = () => closePane(pane);
-  heading.ondblclick = event => {if (!event.target.closest('button')) maximizePane(pane);};
+  heading.ondblclick = event => {if (!event.target.closest('button,input')) maximizePane(pane);};
   observer.observe(element);
   term.registerLinkProvider({provideLinks(lineNumber,callback){
     const line=term.buffer.active.getLine(lineNumber-1);
@@ -254,6 +370,7 @@ async function openPane(kind = 'shell', split = 'auto', theme, restore) {
     const columnForIndex=index=>{let offset=0;for(let x=0;x<line.length;x++){const cell=line.getCell(x);if(!cell||cell.getWidth()===0)continue;const size=(cell.getChars()||' ').length;if(offset+size>index)return x+1;offset+=size;}return line.length+1;};
     callback(sourceLinks(line.translateToString(true),boot.cwd,lineNumber,path=>attempt(()=>explorer.preview(path)),columnForIndex));
   }});
+  term.onTitleChange(value => { pane.termTitle = value; refreshTabs(); });
   term.onData(data => send({type:'input',id:pane.id,data}));
   term.onResize(({cols,rows}) => send({type:'resize',id:pane.id,cols,rows}));
   term.parser.registerOscHandler(777, data => {
@@ -283,15 +400,15 @@ function closePane(pane, notify = true) {
   if (pane === previewPane) { previewPane = null; previewSettings = null; }
   if (notify) send({type:'close',id:pane.id});
   // Closing a saved pane ends its tmux session; quitting the app keeps it.
-  if (notify && pane.session) attempt(()=>request('endSession',{session:pane.session}));
+  if (notify && pane.session) { attempt(()=>request('endSession',{session:pane.session})); setPaneName(pane,''); }
   clearTimeout(pane.copyTimer);
   panes.delete(pane.id); observer.unobserve(pane.element); pane.conversation.dispose();pane.term.dispose();detachPane(pane.element);
   if (![...panes.values()].some(p => p.tab === pane.tab)) {
     pane.tab.element.remove(); pane.tab.button.remove(); tabs.splice(tabs.indexOf(pane.tab),1);
   }
-  if (!tabs.length) { activeTab = null; focusPane(null); $('empty').hidden = false; updatePreview(); }
+  if (!tabs.length) { activeTab = null; focusPane(null); $('empty').hidden = false; updatePreview(); setWindowTitle(''); }
   else if (pane.tab === activeTab) selectTab(tabs.includes(pane.tab) ? pane.tab : tabs[tabs.length-1]);
-  fitAll();
+  refreshTabs(); fitAll();
 }
 function closeTab(tab) { [...panes.values()].filter(p => p.tab === tab).forEach(p => closePane(p)); }
 function renderThemes() {
@@ -350,7 +467,7 @@ async function previewTheme() {
   try {
     const values = chosenSettings(); if (previewPane) closePane(previewPane);
     const pane = await openPane('shell','auto',selectedTheme); previewPane = pane; previewSettings = values;
-    pane.title.textContent = `◈ ${settings.themes.find(t => t.id === selectedTheme)?.name || selectedTheme}`;
+    pane.previewing = true; setPaneName(pane, settings.themes.find(t => t.id === selectedTheme)?.name || selectedTheme);
     $('settings-dialog').close(); updatePreview(); fitAll();
   } catch(error) { $('settings-status').textContent = error.message; }
 }
@@ -411,8 +528,9 @@ async function restoreSessions() {
   }
   return openPane();
 }
-let layoutPrefs={};try{layoutPrefs=JSON.parse(localStorage.getItem('layout')||'{}')||{};}catch(_){}
+let layoutPrefs={};let followTerminal=true;try{layoutPrefs=JSON.parse(localStorage.getItem('layout')||'{}')||{};}catch(_){}
 if(typeof layoutPrefs!=='object'||Array.isArray(layoutPrefs))layoutPrefs={};
+followTerminal=layoutPrefs.follow!==false;
 const persistLayout=(key,value)=>{layoutPrefs[key]=value;try{localStorage.setItem('layout',JSON.stringify(layoutPrefs));}catch(_){}};
 const explorerDivider=createDivider({container:document.querySelector('.workbench'),first:$('explorer'),second:document.querySelector('.workbench-main'),label:'Resize Explorer',pixels:true,initial:Number.isFinite(layoutPrefs.sidebar)?layoutPrefs.sidebar:230,changed:scheduleFit,persist:value=>persistLayout('sidebar',value)});
 let previewDivider;
@@ -432,16 +550,19 @@ function dockPreview(position, save=true) {
 dockPreview(layoutPrefs.previewPosition,false);
 $('file-position').onchange=()=>dockPreview($('file-position').value);
 
-const explorer = createExplorer({request, chooseFolder:()=>attempt(chooseFolder), focusTerminal:()=>activePane?.term.focus()});
+const explorer = createExplorer({request, chooseFolder:()=>attempt(chooseFolder),
+  menuItems:()=>[{id:'files-follow',label:'Follow terminal directory',checked:followTerminal,action:()=>{followTerminal=!followTerminal;persistLayout('follow',followTerminal);attempt(()=>followPane(activePane));}}],
+  focusTerminal:()=>activePane?.term.focus(), copyText:text=>send({type:'clipboard',text})});
 async function chooseFolder() {
   const path = await request('folder');
   if (path === boot.cwd) return;
   boot.cwd = path; $('cwd').textContent = path; await explorer.setRoot(path);
   notice('New terminals will start in this folder.');
 }
-const actions = {files:()=>explorer.toggle(),new:()=>openPane(),agent:()=>openPane('agent'),monitor:()=>openPane('monitor'),split:()=>openPane('shell','right'),close:()=>closePane(activePane),settings:showSettings,copy:()=>copySelection()};
+const actions = {files:()=>explorer.toggle(),tab:()=>openPane('shell','tab'),nextTab:()=>stepTab(1),previousTab:()=>stepTab(-1),new:()=>openPane(),agent:()=>openPane('agent'),monitor:()=>openPane('monitor'),split:()=>openPane('shell','right'),close:()=>closePane(activePane),settings:showSettings,copy:()=>copySelection()};
 $('new-window').onclick=()=>{document.querySelector('.split-menu').open=false;send({type:'newWindow'});};
 for (const id of ['new','agent','monitor','settings','files']) $(id).onclick = () => attempt(actions[id]);
+$('new-tab').onclick = () => attempt(actions.tab);
 $('empty-new').onclick = () => attempt(actions.new);
 for (const direction of ['right','down']) $('split-'+direction).onclick = () => {document.querySelector('.split-menu').open=false;attempt(()=>openPane('shell',direction));};
 $('folder').onclick = () => attempt(chooseFolder);
@@ -453,9 +574,10 @@ $('font-size').oninput=()=>$('font-size-label').textContent=`${$('font-size').va
 $('preview-theme').onclick=previewTheme;$('save-settings').onclick=()=>saveSettings();$('use-theme').onclick=()=>saveSettings(true);$('browse-themes').onclick=showSettings;
 window.tetherReceive = event => {
   switch(event.type) {
-    case 'program': panes.get(event.id)?.conversation.setProgram(event.program);break;
+    case 'program': panes.get(event.id)?.conversation.setProgram(event.program);refreshTabs();break;
     case 'reply': {const pending=requests.get(event.request);if(pending){clearTimeout(pending.timer);requests.delete(event.request);event.ok?pending.resolve(event.result):pending.reject(new Error(event.error));}break;}
     case 'bootstrap': boot=event;windowCount=event.windows||1;$('cwd').textContent=event.cwd;void explorer.setRoot(event.cwd);document.fonts.ready.then(()=>windowCount>1?openPane():restoreSessions()).then(pane=>{if(boot.smoke&&windowCount<=1)runSmoke(pane);}).catch(error=>notice(error.message));break;
+    case 'cwd': {const pane=panes.get(event.id);if(pane&&typeof event.cwd==='string'){pane.cwd=event.cwd;attempt(()=>followPane(pane));}break;}
     case 'windows': windowCount=event.count;break;
     case 'output': {
       const bytes=Uint8Array.from(atob(event.data),c=>c.charCodeAt(0)),pane=panes.get(event.id);
