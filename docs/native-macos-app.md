@@ -1,37 +1,188 @@
-# Tether macOS terminal
+# Tether for macOS
 
-The native app opens a login shell immediately. Agent selection is optional and
-is available from **Agent** in the toolbar or Shell menu. **Monitor** opens the
-bundled btop; `btop` is also on the shell PATH. Neither a provider account nor a
-model server is needed to use the terminal.
+The main window opens a login shell with Tether, **Voice** and the send arrow
+along the bottom. **Terminal** opens another shell. **Agents** opens the
+optional provider chooser. **Monitor** opens btop. The terminal works even
+when the local model is unavailable.
+
+## Talk to Tether in a terminal
+
+| At the keyboard | What happens |
+| --- | --- |
+| Type at the shell prompt and press **Return** | Your shell runs the line as usual. |
+| Type a question at the zsh prompt and click **↑** or press **⌘Return** | Tether takes the editable line directly from zsh and answers above the controls. The shell keeps focus. |
+| Click the squid, **Chat**, **Tether** or press **⌘1** | An inline Tether prompt opens in the current terminal. **Return** sends, **Shift+Return** adds a line and **Esc** returns to the shell. |
+| Click **Voice** or press **⌥⌘V** | Dictation fills the focused input for review. At an idle integrated zsh prompt with **Agent mode** on, it opens the Tether prompt. In Codex and Claude Code the text goes to that CLI. |
+
+Try `cd` into a project and type “Explain this directory” at the next zsh
+prompt. Click **↑**. Use **⌘1** for other shells, saved tmux sessions, or a
+zsh configuration without Tether's editing hook. When there is no line to
+pick up, the arrow opens the Tether prompt. The optional zsh hook loads after
+normal login files in a private startup directory. It leaves your startup
+files unchanged.
+
+**Browse** in the footer and **Open folder…** in Files change the current
+zsh directory with the shell's built-in `cd`, preserving your draft. If a
+program owns the terminal or the editor hook is unavailable, Tether opens
+a new tab in the chosen folder. The original pane keeps running. The footer
+always shows the focused shell's directory, even if Files is pinned.
+
+### macOS folder access
+
+macOS manages [Files and Folders access](https://support.apple.com/guide/mac-help/control-access-to-files-and-folders-on-mac-mchld5a35146/mac)
+by app and protected location. For example, the system remembers a
+[Documents decision](https://developer.apple.com/documentation/bundleresources/information-property-list/nsdocumentsfolderusagedescription)
+for the contents of Documents. Ordinary subfolders share that grant. Desktop
+and Downloads each have their own decision. Tether does not request Full Disk
+Access or open a permission dialog on each `cd` or `ls`. You can review access
+in System Settings → Privacy & Security → Files and Folders.
+
+Side-by-side copies with the same bundle ID and different ad hoc signatures
+can cause repeated prompts. Use the isolated development build described
+below. Granting a top-level macOS permission leaves Tether's narrower
+per-request working directory and tool approvals in effect.
+
+### What Tether can see and do
+
+For each request, macOS checks the shell's working directory. The local
+model receives a sample of up to 64 visible entries. Folder questions can
+also include up to 1,200 characters of a README. In an integrated zsh pane
+**Last output** includes an excerpt of the last completed command and its
+output in that directory. Click it to exclude that excerpt from future
+requests. Changing folders or entering a full-screen program clears the
+excerpt. Filtering skips common credential patterns and sensitive filenames
+but cannot identify every secret. Avoid sharing sensitive terminal output.
+Text already sent may remain in the current conversation.
+
+With **Agent mode** off the model can discuss this context and draft code.
+Turn it on to inspect files and act in the current folder. The home directory,
+filesystem root and protected credential folders have tools and project
+memory disabled. Choose a project first. Click the permission name beside
+**Agent mode** while idle to switch between the two modes.
+
+| Mode | Runs automatically | Needs your approval |
+| --- | --- | --- |
+| **Ask** (default) | Ordinary file reads, filenames and simple inspections such as `pwd`, `ls -la src`, `cat README.md`, `wc -l main.py` and `git status --short` at a Git root | File changes, tests and other commands |
+| **Full access** | All Ask inspections, creating files, targeted edits, creating a directory or empty file, and supported local checks | Destructive or sensitive actions and anything outside the automatic rules |
+
+Full access is temporary. Changing the active folder, pane or memory setting,
+starting a new chat, switching off tools, pausing or restarting returns to Ask.
+The choice applies to Tether in this terminal. It leaves other CLIs and
+macOS folder permissions alone. Stricter read preferences still apply.
+
+Automatic inspections and checks run the exact selected executable in a Mac
+sandbox without shell expansion, inherited credentials or network access.
+Supported checks include `node --check app.js`, `python3 -m unittest` and
+`pytest -q` with a supported local Python environment in `.venv`. Python
+checks have a disposable temporary folder. The project is read-only during
+these checks. Tests that need extra processes or writes may fail in this mode.
+Tether reports the failure without retrying outside the sandbox.
+
+Both modes pause for deletion, overwriting existing files with `file_write`,
+sensitive paths, broad content searches, web access, shell redirects, command
+chains, background tasks and commands outside the supported set. Inspect
+the exact request before choosing **Allow once**. **Decline** stops that
+course of action. A command you approve uses a separate workspace-scoped
+Bash process. Interactive zsh aliases, unsaved shell variables and virtual
+environment activation do not transfer to that process.
+
+A task keeps its original directory through approval and completion. Check the
+folder above the conversation before approving if you have since moved.
+The thread shows the affected filename or command status. The stop square
+or **Stop Task** in the menu bar interrupts work. Earlier changes remain.
+Turning off Agent mode closes the tool registry and its managed jobs.
+
+Drag the centered grip above Tether up or down, even before sending the first
+message or while reviewing a request. Focus it and press ↑ or ↓ for smaller
+steps. Double-click to reset. The prompt and conversation remember separate
+heights. Expand the conversation to use the entire pane and restore it to
+return to the split. Replies format headings, lists, tables and code blocks
+after streaming. **Copy code** copies only the code. Wide tables and code
+scroll independently. HTML, images and links in replies remain inert.
+
+### Project memory
+
+**Memory on** recalls Tether's project notes and relevant work log entries
+for typed and dictated requests. Folders in the same Git repository share
+these notes. Outside Git, each directory has its own notes. Tool access
+stays rooted in the current folder. Say “Remember that our mascot is
+Cuttlefish” or type `/remember our mascot is Cuttlefish`. Review notes with
+`/memory`. These commands work without loading the model. Notes use Tether's
+existing limit of 8,000 characters per project. Older unpinned notes can
+expire. Automatic updates record short preferences and successful file edits
+when enabled. At a Git root, Agent mode can query Tether's persistent codebase
+model and update its index for edited source files.
+
+**Memory off** switches to a separate conversation without project notes,
+work history or the codebase model. The directory and **Last output** controls
+still apply. Turning memory back on restores the project conversation while
+it remains cached. **New chat** requires a second click, clears the current
+conversation and turns off tools. Project notes survive new chats and quits.
+The app keeps a bounded in-memory history per pane, folder and memory setting.
+It does not archive a transcript of the shell.
+
+Tether uses the local GGUF and llama.cpp installation from `tether setup`.
+The tested runtime supports Unix sockets and `--sleep-idle-seconds`. The first
+message starts the private model server. After five minutes without inference
+it can release the weights and wake on demand. A missing runtime or model
+shows a setup message. Retry after restoring it. The agent never falls back to
+a remote provider or changes the terminal's saved model selection.
+
+Closing the main window keeps the current chat, draft, tabs and active task
+available. Reopen with the Dock icon or **Show Tether** in the squid menu.
+**Pause Tether** unloads the model and switches off tools. **Resume Tether**
+restores chat. **Open at Login** is optional and uses the macOS login item
+setting. Closing the window does not enable listening or schedule work.
+**Quit Tether** (⌘Q) ends the worker and its model. Chat history is in memory
+and ends on quit. An unexpected disconnect can start a fresh worker once per
+minute, with tools off and a visible break in the thread. No task is replayed.
 
 ## Everyday use
 
-- **Agent** opens the original provider picker with the Tether logo and moving
-  light. After choosing a provider, chat shows a small session heading, a compact
-  input that grows up to eight rows, and a quiet model/effort/context caption.
-  Enter sends; Alt+Enter adds a newline. Slash completion, history, cancellation,
-  and approvals retain their existing behavior. Chat colors follow the app palette.
+- **Voice** (⌥⌘V or Edit → Toggle Dictation) types directly at the cursor.
+  Focus Claude Code, Codex, another CLI or a Tether prompt. Click Voice once
+  and start talking when the listening meter appears. Provisional words
+  appear inline. Pause for about 2.4 seconds, tap the button again or press
+  Enter to finish. Tether inserts one editable line. Press Enter when ready
+  to submit. Esc, typing or switching panes cancels pending dictation.
+  Voice stays disabled in Monitor and the provider picker.
+- Allow Microphone and Speech Recognition when asked. If denied, check
+  System Settings → Privacy & Security. Choose the mic under Sound → Input.
+  The Mac needs on-device speech support for the current locale. Check
+  Keyboard → Dictation if it is unavailable. While Bluetooth audio changes
+  format, Tether waits for real samples before showing the meter and retries
+  a stalled input once. Capture stops on window blur or after 55 seconds.
+  Only one window can dictate at a time. Tether does not store audio, write
+  the clipboard or send a Return key. Inserted text is ordinary terminal
+  input and follows the receiving program's history and provider settings.
+- **Agents** opens a list of providers, models and setup status in the pane.
+  Click a row, or use the arrow keys and Enter. **Local** runs a GGUF model
+  on this Mac. A single available GGUF loads automatically with one progress
+  line. When several models are available, choose from the list in the pane.
+  F2 opens shell settings and Esc closes the chooser. Chat has
+  a compact input that grows up to eight rows and a model/effort/context
+  caption. Enter sends. Alt+Enter adds a newline. Slash completion, history,
+  cancellation and approvals retain their existing behavior. Chat colors
+  follow the app palette.
 
 - **Tabs.** **＋** beside the tabs at the top (or **Shell → New Tab**, **⌘T**)
   opens a new session tab with its own shell; the other tabs keep running.
   **⇧⌘]** and **⇧⌘[** switch tabs. An unnamed tab is labelled by the agent
   running in it: **Claude** or **Codex** when that CLI is the foreground
   program of one of its panes (the focused pane first), followed by the
-  session title the CLI sets, for example *Claude · Fix login bug*; **Agent**
-  for a Tether Agent pane. Untitled tabs running the same agent are numbered
-  (*Claude*, *Claude 2*). The label returns to *Session* when the agent exits,
+  session title the CLI sets, for example *Claude · Fix login bug*. A Tether
+  Agent tab shows the chosen provider. A thin underline marks the active tab.
+  Untitled tabs running the same agent are numbered
+  (*Claude*, *Claude 2*). The label returns to the current folder when the agent exits,
   and a name you give the tab always takes precedence.
-- **Files follow the terminal.** When the focused pane's shell changes
-  directory, the Explorer, the footer path, and the folder new terminals start
-  in move with it; switching tabs or panes shows that shell's folder. Only a
-  shell waiting at its prompt is followed, so an agent, a build, or a subshell
-  such as `(cd build && make)` never moves the tree. Each window follows its
-  own panes. **Open folder…** still sets the folder remembered for the next
-  launch; following does not change it. Turn it off with **Follow terminal
-  directory** in the Explorer's **···** menu. Saved tmux shells are not
-  followed, because tmux owns their shell process.
-- **Terminal**, **Agent**, and **Monitor** open resizable panes in the
+- **Files follow the terminal.** Changing directory, switching tabs or
+  focusing a pane moves the Explorer to the focused shell's folder. A build
+  or subshell such as `(cd build && make)` leaves the tree in place. Turn off
+  **Follow terminal directory** in the Explorer's **···** menu to pin the tree.
+  Each window follows its own panes. The app checks the active tmux pane's
+  shell on attachment and again before a request. The most recent explicit
+  Browse choice sets the startup folder for the next launch.
+- **Terminal**, **Agents**, and **Monitor** open resizable panes in the
   current session. Terminals and agents split beside the focused pane when it is
   wide, or below it when it is narrow. Monitor docks below the session to give
   its dashboard more room. **⌘D** explicitly splits right; the split menu
@@ -48,7 +199,7 @@ model server is needed to use the terminal.
   close button closes all of its panes.
 - **Naming.** Double-click a session tab, or right-click it and choose
   **Rename session…**, to name the session inline; Enter saves, Escape
-  cancels, and an empty name restores *Session*. The active session's name
+  cancels, and an empty name restores the automatic label. The active session's name
   becomes the window title, so named windows are told apart in Mission
   Control and the Window menu. **Rename pane…** in a pane's **···** or
   right-click menu names that pane; the title keeps its kind icon and the
@@ -56,13 +207,14 @@ model server is needed to use the terminal.
   characters and never reach the PTY. Saved tmux shells remember their names
   across launches; other names last for the session. Shell history, completion, job control, Ctrl+C, terminal editors,
   and fullscreen programs run through a real PTY.
-  In short panes the Agent picker keeps its logo and moving light while trimming
-  secondary text. btop's full dashboard needs at least 80 columns × 24 rows;
+  In small panes the Agent list scrolls and hides secondary details. btop's full dashboard needs at least 80 columns × 24 rows;
   maximize its pane or enlarge the app window if it shows a size message.
 - **New Window (⌘N)** in the Shell menu, or **New window** in the split menu,
   opens another Tether window with its own session and panes. Windows share
-  the starting folder, settings, and the thinking light; closing a window
-  closes only its panes.
+  the default starting folder, settings and the thinking light. One resident worker serves all windows, one request at a time.
+  Conversations and approvals stay with their originating panes. Closing a
+  secondary window normally closes its panes. A window with an active
+  request stays available until the task finishes.
 - **Copying.** Highlighting text in a pane copies it to the pasteboard (turn
   this off in Settings with *Copy text when you highlight it*). ⌘C, the Edit
   menu, and the pane's right-click menu also copy, and ⌘V, Edit ▸ Paste, or
@@ -88,8 +240,10 @@ model server is needed to use the terminal.
   The included collection works offline on a fresh install; local themes with
   the same names take precedence. agnoster, robbyrussell, af-magic, bira, and avit
   are included. Choosing a zsh theme automatically selects zsh for new panes.
-- **Settings → App color theme** changes the entire workbench immediately:
-  Tether Dark, VS Code Dark/Light, Gruvbox Dark/Light, Dracula, and Solarized Dark.
+- **Settings → Appearance → Color theme** changes the entire workbench immediately.
+  Choose Tether Dark, Tether Light, VS Code Dark/Light, Gruvbox Dark/Light,
+  Dracula, or Solarized Dark. Tether Light keeps the mint controls and uses
+  a deeper green for readable text on pale surfaces.
   These are built-in palettes, independent of zsh prompt themes. Chrome, file
   previews, native window appearance, and running terminals update together;
   app theme selection persists without opening or restarting a shell. Importing
@@ -103,8 +257,8 @@ model server is needed to use the terminal.
 - Font family and text size are app preferences. A Fira Code Nerd Font is
   bundled, including Powerline glyphs, with Menlo/Monaco and installed mono
   fonts also selectable. No system font installation is needed.
-- The footer folder button chooses the starting directory for new panes. It
-  never sends a `cd` command into a running program.
+- The footer folder button changes the active shell directory or opens a
+  new shell when another program is running.
 - File browsing starts closed and does not list folders until requested.
   **Files** or **⌘B** opens the Explorer sidebar; pressing it again closes the
   sidebar and any file preview, giving the space back to the terminal.
@@ -158,6 +312,10 @@ model server is needed to use the terminal.
   after files change; the explorer does not watch the filesystem. Binary and
   non-UTF-8 files show an explanation instead of a text preview. Symbolic links
   are displayed but not followed; choose their target as the root to browse it.
+- The toolbar squid and footer describe the focused pane. In a split
+  layout, each Tether Agent chat also has its own squid. Thinking, reasoning, working and waiting
+  reflect engine signals. The brief celebration means a reply finished.
+  Independent terminal programs do not send these signals.
 - The thinking light appears while an agent is making a model request or
   receiving reasoning events. Click it to score; **Catch the light** is also
   keyboard accessible. It clears during tool execution, user approvals,
@@ -177,6 +335,7 @@ available. The app shares the existing shell preferences but does not rewrite
 | PTYs, bounded queues, child supervision, cancellation, activity/game state | C23 |
 | Lazy local directory listings and bounded file reads | C23, off the UI thread |
 | macOS window, menus, WebKit lifecycle, directory chooser | Small Objective-C Cocoa adapter |
+| Voice capture and transcription | AVFoundation and Apple Speech with on-device recognition required |
 | Terminal emulation and display | Existing xterm.js dependency and local HTML/CSS/JavaScript |
 
 The native app does not use the legacy Tauri/Rust host. That source remains
@@ -186,11 +345,12 @@ This is the native terminal foundation, not the durable DAG scheduler/journal
 described in the longer-term runtime mission. No speedup claims are made.
 
 The Python boundary is documented in [native-python-protocol.md](native-python-protocol.md).
-Activity phase, monotonic sequence, and compact-composer resize readiness cross
-the OSC metadata channel; private reasoning content does not. PTY lifecycle and limits are documented in
+Provider labels, activity phase, monotonic sequence and compact composer
+resize readiness cross the OSC metadata channel. It excludes private reasoning. PTY lifecycle and limits are documented in
 [native/README-runtime.md](../native/README-runtime.md). Rendering acknowledges
 output after xterm consumes it; C limits outstanding output to 256 KiB per pane.
-The UI allows 14 panes, leaving two runtime slots for settings jobs. Scrollback
+The UI allows 14 panes per window. One of the 16 shared runtime slots belongs
+to the built-in agent. Other slots serve panes and short settings jobs. Scrollback
 is bounded to 5,000 lines per pane. Native navigation is restricted to bundled
 local content, and terminal output is never interpreted as host JavaScript.
 
@@ -237,10 +397,32 @@ symlinks. `python scripts/build_binary.py` still builds the standalone CLI at
 `dist/tether`. Bundled licenses and btop's source URL/SBOM are in
 `Contents/Resources/licenses`.
 
-By default the bundle is locally ad-hoc signed and verified. Setting
-`APPLE_SIGNING_IDENTITY` signs the app and embedded libraries with that identity.
-Use the distribution packaging workflow below to notarize it for other Macs;
-the app build script does not notarize, publish, or release anything.
+The default ad hoc source build uses `ai.tether.desktop.local`. The DMG
+packager passes `--distribution` to keep the installed app's
+`ai.tether.desktop` ID. An ad hoc signature is specific to a build, so
+macOS can ask again after it changes. [Apple's guide to code
+identity](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements)
+explains how the system recognizes an update.
+
+For ongoing local testing alongside an installed copy, use the same
+Apple Development signing identity each time. With one matching identity
+in Keychain, run
+
+```sh
+APPLE_SIGNING_IDENTITY="Apple Development" python scripts/build_macos_app.py --development
+open dist/session/Tether.app
+```
+
+This signs the native host once, with no network timestamp, and leaves
+the helpers ad hoc signed. Its ID is `ai.tether.desktop.development`. With
+no identity specified, `--development` uses `ai.tether.desktop.preview` and
+an ad hoc signature. The variants have independent macOS preferences and
+privacy decisions. They use the same Tether configuration and project memory.
+Quit the specific copy you plan to rebuild before replacing its files.
+
+For a distribution build, `APPLE_SIGNING_IDENTITY` signs the app and embedded
+libraries with the distribution identity. The app build script alone does
+not notarize, publish or release anything.
 
 ### Disk image installer
 
@@ -350,9 +532,9 @@ The JSON report records five samples of 80 arrow-key selections through a
 performance benchmark.
 
 The agent layout is checked with `--agent-ui` in the same native test harness.
-It follows the actual native Agent launch, original picker, Codex selection,
-and compact REPL, with an isolated executable that only answers `login status`.
-It checks the moving light, input height, multiline paste, slash completion,
+It follows the actual native Agent launch, provider selection and compact
+REPL with an isolated executable that only answers `login status`. It checks
+keyboard and pointer selection, settings, input height, multiline paste, slash completion,
 local commands, light/dark palettes, and clean exit. `--engine dist/native-engine/tether`
 exercises this route in the frozen engine as well. No model requests are made;
 live provider responses are outside this display test.
@@ -375,7 +557,9 @@ plugins and provider authentication may add latency outside this measurement.
 into WebKit, including native hit testing and pointer capture. It covers the
 expanded grab area, horizontal/vertical nested panes, Explorer and docked file
 previews, and continued dragging after capture is released. These checks use
-Cocoa-injected events, not a physical mouse; they do not stub pointer capture.
+Cocoa-injected events and real WebKit pointer capture. A transparent
+background window receives the test events. It cannot take keyboard focus
+or accept physical clicks. The test harness leaves the system pointer alone.
 They also verify that Files starts closed and that its button closes both the
 browser and preview. The host accepts test mouse input only with the explicit
 `TETHER_APP_SMOKE_REPORT` test environment enabled.
@@ -427,3 +611,41 @@ requests. Run with `--small` to check the minimum window size, and run
 `node --test native/tests/conversation_unit.cjs` for message classification and
 ANSI-color preservation. The color adapter targets the locked xterm DOM
 renderer; repeat these checks when updating xterm or supported CLI layouts.
+
+### Built-in agent, voice and squid verification
+
+After building the native app, run the following with a fresh output directory.
+Repeat with `--small` for the minimum viewport.
+
+```sh
+.venv/bin/python scripts/test_native_explorer.py --packaged --build dist/macos \
+  --assistant --output build/assistant-check
+.venv/bin/python scripts/test_native_explorer.py --packaged --build dist/macos \
+  --agent-ui --script voice_smoke.js --output build/voice-check
+```
+
+The assistant test uses an isolated Unix socket fixture and the packaged
+engine to exercise mode changes, cancellation, approved project writes, decline,
+questions, session ownership, restart and pause. The smoke host blocks
+microphone access. The voice test injects speech results and
+activity events into WebKit and checks real zsh and compact chat input.
+It verifies that partial results never reach the PTY, a final result arrives
+once without control characters, and switching destinations cancels speech.
+
+Run the assistant check with `--script shell_assistant_smoke.js` to cover
+zsh handoff, pinned Files, Browse, directory changes during approvals, project
+memory, a worker restart and the fallback for a running program. The same
+harness accepts `saved_assistant_smoke.js` for an isolated tmux server,
+`window_assistant_smoke.js` for two-window ownership and
+`controls_assistant_smoke.js` for native resizing, formatted replies,
+Tether Light, scoped permission changes and real file effects. Add `--small` to
+exercise a 680 × 440 window. Give each run a separate output directory.
+
+Run `scripts/test_native_dictation.sh` separately on a Mac with Samantha
+and on-device English speech recognition installed. It uses synthetic 24 kHz
+audio and the app's recognition and teardown code under ASan/UBSan. It
+checks automatic finish, one retry on missing input, manual stop, cancellation
+and window focus. The test never opens the microphone. For a live check,
+allow both permissions, dictate a sentence and pause. Verify that the line
+is editable in the original prompt and remains unsent. Start again and press
+Esc to confirm the prompt is unchanged.

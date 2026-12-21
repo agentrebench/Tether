@@ -629,10 +629,10 @@ class TetherREPL:
             self._native_idle()
             self.tool_registry.close()
 
-    def _native_idle(self):
+    def _native_idle(self, *, completed=False):
         activity = getattr(self, "_native_activity", None)
         if activity is not None:
-            activity.idle()
+            activity.idle(completed=completed)
 
     def _on_stream_event(self, event):
         activity = getattr(self, "_native_activity", None)
@@ -2087,7 +2087,7 @@ class TetherREPL:
 
     def _on_turn_complete(self, result, elapsed: float = 0.0) -> None:
         """Bookkeeping + a compact footer after each background turn."""
-        self._native_idle()
+        self._native_idle(completed=result.stop_reason == "completed")
         eng = self._engine
         self.history.add("turn", f"tools={result.tool_calls_made} stop={result.stop_reason}")
         # Automatic learning: one small extraction call per substantive turn,
@@ -2283,8 +2283,14 @@ class TetherREPL:
         if getattr(self, "_compact", False):
             from .workspace import provider_identity
             _, provider, _ = provider_identity(self.config.provider)
-            print(f"\n  {CYAN}◇{RESET} {BOLD}tether{RESET} {dim('/ ' + provider)}")
-            print(dim(f"  {cwd}"))
+            if getattr(getattr(self, "_native_activity", None), "enabled", False):
+                # The native footer shows the full path. Keep narrow panes readable.
+                from .workspace import clean_label
+                project = clean_label(Path(cwd).name or cwd)
+                print(f"\n  {CYAN}{BOLD}tether{RESET} {dim('/ ' + provider + '  ·  ' + project)}")
+            else:
+                print(f"\n  {CYAN}{BOLD}tether{RESET} {dim('/ ' + provider)}")
+                print(dim(f"  {cwd}"))
             print(f"\n  {BOLD}What would you like to work on?{RESET}")
             print(dim("  /help commands  ·  /plan plan first  ·  /resume continue"))
             print()
@@ -2330,7 +2336,7 @@ class TetherREPL:
         """Plain fragments keep model names literal and use the terminal palette."""
         import shutil
         model = (self.config.api_model or self.config.provider) if self.config.is_remote else (
-            Path(self.config.model_path).stem if self.config.model_path else "local model")
+            Path(self.config.model_path).stem.split("-00001-of-")[0] if self.config.model_path else "local model")
         pct = min(100, int(engine._estimate_message_tokens() / max(1, self.config.context_size) * 100))
         _, choices, effort = reasoning_setting(self.config)
         parts = [model]

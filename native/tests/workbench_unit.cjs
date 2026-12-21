@@ -15,13 +15,32 @@ test('source links use exact extensions, scoped paths and cell columns',()=>{
   assert.deepEqual(Array.from(ctx.result,l=>l.text),['src/main.cpp:20:4','/work/app.py']);
   assert.equal(ctx.result[0].range.start.x,5);ctx.result[0].activate();assert.deepEqual(Array.from(ctx.opened),['src/main.cpp']);
 });
-test('all advertised syntax grammars are bundled',()=>{
-  const code=cp.execFileSync(path.join(root,'desktop/node_modules/.bin/esbuild'),[path.join(root,'native/web/highlight-worker.entry.js'),'--bundle','--format=iife','--target=safari17'],{encoding:'utf8',maxBuffer:2*1024*1024});
+function syntaxWorker(){
+  const code=cp.execFileSync(path.join(root,'desktop/node_modules/.bin/esbuild'),[path.join(root,'native/web/highlight-worker.entry.js'),'--bundle','--conditions=worker','--format=iife','--target=safari17'],{encoding:'utf8',maxBuffer:2*1024*1024});
   const messages=[],self={postMessage:message=>messages.push(message)};
-  vm.runInNewContext(code,{self});
+  vm.runInNewContext(code,{self,TextEncoder,TextDecoder});
+  return {self,messages};
+}
+test('all advertised syntax grammars are bundled',()=>{
+  const {self,messages}=syntaxWorker();
   const ctx=context(),languages=vm.runInContext('[...new Set(Object.values(sourceTypes).map(value=>value[0]))]',ctx);
   for(const language of languages){self.onmessage({data:{language,code:'example = 42'}});assert.equal(typeof messages.pop(),'string',language);}
   self.onmessage({data:{language:'python',code:'x'.repeat(64001)}});assert.equal(messages.pop(),null);
+});
+test('worker parses bounded Markdown, with safe fallback for oversized and deeply nested replies',()=>{
+  const {self,messages}=syntaxWorker();
+  const parse=reply=>{self.onmessage({data:{reply}});return messages.pop();};
+  const tree=parse('### Notes &amp; tasks\n\n- [x] first\n- [ ] second\n\n| Item | Value |\n| --- | ---: |\n| a | 5 |\n\n~~~py\nprint("🦑")\n~~~');
+  assert.deepEqual(Array.from(tree.children,x=>x.type),['heading','list','table','code']);
+  assert.equal(tree.children[0].children[0].value,'Notes & tasks');
+  assert.equal(tree.children[1].children[0].checked,true);
+  assert.equal(tree.children[2].align[1],'right');
+  assert.match(tree.children[3].highlighted,/hljs-built_in/);
+  assert.equal(tree.children[3].value,'print("🦑")');
+  assert.equal(parse('x'.repeat(65537)),null);
+  assert.equal(parse('> '.repeat(40)+'x'),null);
+  assert.equal(parse('x\n'.repeat(4097)),null);
+  assert.equal(parse('**after error**').children[0].children[0].type,'strong');
 });
 test('highlighter cancels stale work and releases worker and URL',async()=>{
   const workers=[],revoked=[];

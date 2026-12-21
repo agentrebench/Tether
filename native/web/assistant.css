@@ -1,0 +1,223 @@
+/* The resident conversation and terminal tabs share the same flat toolbar. */
+.brand {align-self:stretch;border-radius:0;flex:none}
+.brand:enabled:hover {background:transparent;color:var(--accent)}
+.brand[aria-pressed=true]::before {content:"";position:absolute;bottom:0;height:2px;background:var(--accent);left:11px;right:11px}
+.rail #chat[aria-pressed=true] {color:var(--accent)}
+.rail #chat[aria-pressed=true]::before {content:"";position:absolute;left:0;top:8px;bottom:8px;width:2px;background:var(--accent)}
+#chat[data-waiting=true]::after {content:"";position:absolute;top:5px;right:9px;width:6px;height:6px;background:var(--record);border-radius:50%}
+/* The actual PTY stays visible and keeps its own focus, viewport and theme.
+   The strip grows into a conversation only when the user sends a request. */
+#workspace {display:flex;flex-direction:column;container:workarea / size}
+#terminals {position:relative;flex:1;min-height:0;min-width:0}
+#agent-divider {order:1}
+#agent-divider::after {content:'';position:absolute;left:50%;top:1px;transform:translateX(-50%);
+  height:3px;width:42px;border-radius:2px;background:var(--muted);pointer-events:none}
+#agent-divider:is(:hover,:focus-visible,.dragging) {background:linear-gradient(transparent 2px,var(--accent) 2px 4px,transparent 4px)}
+#agent-divider:is(:hover,:focus-visible,.dragging)::after {background:var(--accent);width:54px;height:4px}
+#assistant {display:flex;flex-direction:column;align-items:stretch;min-height:0;order:2;
+  flex:none;max-height:80cqh;isolation:isolate;background:var(--bg);border-top:1px solid var(--line);
+  --chat-width:min(800px,calc(100% - 44px))}
+#assistant.expanded {max-height:100cqh;height:100cqh}
+#assistant[data-size]:not([data-size=""]) {border-top:0;max-height:none}
+#assistant[data-size=draft] {min-height:min-content}
+#assistant[data-size=draft] #chat-compose {display:flex;flex:1;flex-direction:column}
+#assistant[data-size=draft] #chat-input {flex:1}
+#assistant[data-size=draft] #ask {align-self:stretch;height:auto!important;max-height:100%;
+  min-height:clamp(30px,var(--draft-height,30px),min(200px,35cqh))}
+#assistant[data-size=review] #chat-compose {display:flex;min-height:0;flex:1;flex-direction:column}
+#assistant[data-size=review] #chat-review {flex:1;min-height:0;max-height:none}
+#assistant button {display:flex;align-items:center;justify-content:center;gap:6px}
+#chat-compose {flex:none;min-width:0}
+#chat-input {display:flex;align-items:center;gap:12px;min-height:56px;padding:6px 15px 6px 13px}
+#chat-input:focus-within {box-shadow:inset 0 1px var(--soft)}
+#assistant.composing #chat-input {box-shadow:inset 2px 0 var(--accent)}
+#ask {flex:1;min-width:0;padding:4px 0;font:14px/22px 'Tether Mono',Menlo,monospace;
+  min-height:30px;max-height:clamp(45px,16cqh,124px);border:0;border-radius:0;resize:none;outline:none;
+  background:transparent;color:var(--text);caret-color:var(--accent);scrollbar-width:thin;overflow-wrap:anywhere}
+#ask[aria-busy=true] {color:var(--accent)}
+#ask-voice {display:flex;align-items:center;min-height:34px}
+#ask-voice #voice {padding-inline:8px}
+#ask-voice kbd {display:none}
+#chat-prompt {flex:none;color:var(--muted);padding:5px 2px}
+#chat-prompt b {display:none}
+.composing #chat-prompt {font:600 14px 'Tether Mono',Menlo,monospace;color:var(--accent)}
+.composing #chat-prompt b {display:inline}
+.composing #chat-prompt kbd {display:none}
+#chat-prompt:enabled:hover {color:var(--accent);background:transparent}
+#line-hint {min-width:0;flex:1;overflow:hidden;white-space:nowrap;color:var(--muted);font-size:12px;text-align:right}
+#with-output {font-size:11px;color:var(--muted);white-space:nowrap}
+#with-output::before {content:"";width:5px;height:5px;border-radius:50%;background:currentColor}
+#with-output[aria-pressed=true] {color:var(--accent)}
+#with-output[aria-pressed=false] {text-decoration:line-through}
+#memory {color:var(--muted);padding:2px 0;font-size:11px;white-space:nowrap}
+#memory[aria-pressed=true],#memory:enabled:hover {color:var(--accent)}
+#chat-model {white-space:nowrap;text-overflow:ellipsis;overflow:hidden;max-width:22%}
+#chat-send {width:34px;height:34px;flex:none;padding:0;border-radius:50%}
+#chat-send .icon {width:20px;height:20px;stroke-width:2}
+#chat-send[data-stop=true] .icon {width:16px;height:16px;fill:currentColor}
+#chat-send:disabled {background:var(--elevated);color:var(--muted);opacity:1}
+#agent-mode {font-weight:550;font-size:13px;min-height:30px;flex:none;padding:4px 5px;color:var(--text)}
+#assistant #agent-mode {gap:9px}
+#agent-mode i {width:29px;height:17px;padding:3px;border-radius:10px;background:color-mix(in srgb,var(--muted) 64%,var(--surface))}
+#agent-mode i::before {content:"";display:block;width:11px;height:11px;border-radius:50%;background:white}
+#agent-mode[aria-checked=true] i {background:var(--action-fill,var(--accent))}
+#agent-mode[aria-checked=true] i::before {transform:translateX(12px);background:var(--action-text,var(--on-accent))}
+#agent-mode[aria-checked=true] {color:var(--accent)}
+@media(prefers-reduced-motion:no-preference){#agent-mode i::before{transition:transform .15s}#chat-input{transition:border-color .15s}}
+#agent-mode::after {content:'';height:18px;width:1px;background:var(--line);margin-left:10px}
+#agent-mode[aria-checked=true]::after {display:none}
+#assistant #agent-access {flex:none;gap:4px;padding:6px;font-size:12px;font-weight:550;color:var(--muted)}
+#agent-access .icon {width:13px;height:13px;stroke-width:2}
+#assistant #agent-access:is([data-access=full],[aria-expanded=true],:enabled:hover) {color:var(--accent);background:var(--soft)}
+.choice-menu {width:min(300px,calc(100vw - 8px));padding:6px;line-height:1.4}
+.choice-menu button {position:relative;font-size:13px;font-weight:600;white-space:normal;padding:9px 12px 9px 29px}
+.choice-menu button[aria-checked=true]::before {content:'✓';position:absolute;left:10px;color:var(--accent)}
+.choice-menu button:focus-visible {outline:1px solid var(--accent);background:var(--soft)}
+.choice-menu small,.choice-menu p {display:block;color:var(--muted);font-size:12px;font-weight:400;margin:2px 0 0}
+.choice-menu p {border-top:1px solid var(--line);padding:9px 10px 5px}
+#chat-location[data-pinned=true] {color:var(--accent)}
+#chat-location[data-pinned=true]::before {content:'Pinned';font-weight:600}
+#chat-bar {display:flex;width:100%;justify-content:space-between;align-items:center;padding:9px 16px 6px;
+  color:var(--muted);flex:none;gap:12px}
+#chat-location {font-size:12px;min-width:0}
+#chat-location .icon {width:15px;height:15px}
+#chat-new {font-weight:500;flex:none;margin-left:auto}
+#chat-feedback {display:flex;padding:10px 12px 0;align-items:center;gap:14px;color:var(--muted);line-height:1.45;margin:0 0 10px 4px}
+#chat-retry {background:var(--soft);color:var(--accent);flex:none}
+#chat-review {display:flex;flex-direction:column;overflow:hidden;max-height:60cqh;margin:0;scrollbar-width:thin;padding:12px;
+  border-left:2px solid var(--accent);background:var(--surface);line-height:1.45}
+#chat-review strong {font-weight:600}
+#chat-review:not([hidden]) ~ :is(#chat-input,#chat-actions) {display:none}
+.review-fields {min-height:0;overflow:auto;scrollbar-width:thin;padding-right:4px}
+.review-fields:focus {outline:none}
+.review-path {overflow-wrap:anywhere;white-space:pre-wrap;user-select:text;font:12px/1.55 'Tether Mono',monospace}
+#chat-review pre {user-select:text;white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.55 'Tether Mono',monospace}
+#chat-review .decisions {display:flex;justify-content:flex-end;gap:10px;align-items:center;flex:none;background:var(--surface);padding-top:6px}
+#chat-review label {display:block;margin:5px 0}
+#chat-review input {width:100%;padding:6px 9px;border:1px solid var(--line);background:var(--bg);border-radius:4px}
+#chat-review .options {display:flex;flex-wrap:wrap;gap:6px;margin:5px 0}
+#chat-review .options button {white-space:normal;text-align:left;color:var(--accent);background:var(--soft)}
+#thread {height:42cqh;flex:1 1 auto;min-height:0;overflow:auto;width:100%;scrollbar-width:thin;outline:none;padding-block:14px}
+#assistant:has(#chat-review:not([hidden])) #thread {display:none}
+#assistant:has(#chat-review:not([hidden])) {height:auto}
+.exchange {width:var(--chat-width);margin:0 auto 34px;font-size:15px;line-height:1.6;overflow-wrap:anywhere;user-select:text}
+.exchange:last-child {margin-bottom:8px}
+.chat-user {background:color-mix(in srgb,var(--accent) 8%,var(--surface));padding:10px 16px;border-radius:16px;
+  max-width:86%;width:fit-content;margin:0 0 20px auto;white-space:pre-wrap}
+.chat-byline {display:flex;align-items:center;gap:6px;font-size:14px;font-weight:600;margin:0 0 3px -7px}
+.chat-byline img {height:35px;width:35px}
+.chat-byline span {font-size:12px;font-weight:400;color:var(--muted);margin-left:5px}
+.chat-action {display:flex;align-items:baseline;gap:10px;line-height:1.5;margin:4px 0 8px;color:var(--muted)}
+.chat-action span {flex:none;font-size:12px;color:var(--accent);font-weight:550}
+.chat-action[data-error=true] span {color:var(--record)}
+.chat-action code {font:12px/1.5 'Tether Mono',monospace;white-space:pre-wrap;max-height:6em;overflow:auto}
+.chat-output {white-space:pre-wrap;padding-inline:1px}
+.chat-output code,.chat-output pre {font:13px/1.6 'Tether Mono',monospace;background:var(--surface)}
+.chat-output code {padding:2px 4px;border-radius:4px;color:var(--accent)}
+.chat-output pre {overflow:auto;padding:12px 14px;margin:6px 0 12px;border-radius:7px;user-select:text;white-space:pre}
+.chat-output .code-tools {display:flex;align-items:center;justify-content:space-between;font-size:11px;color:var(--muted)}
+.chat-output .code-tools button {padding:3px 6px;font-size:12px}
+.chat-output h3 {margin:12px 0 0;font-weight:600;font-size:16px}
+.chat-output[data-error=true] {color:var(--record);font-size:14px}
+body[data-chat-state=offline] .runtime-status i,body[data-chat-state=paused] .runtime-status i {background:var(--muted)}
+@container workarea (height < 500px) {
+  #chat-input {min-height:46px;padding-block:4px}
+  #chat-bar {padding:4px 10px}
+  #chat-review {max-height:62cqh;padding:6px 10px}
+  #thread {padding-block:7px}
+}
+@container workarea (width < 710px) {
+  #chat-input {gap:7px;padding-inline:10px}
+  #line-hint {font-size:0}
+}
+@container workarea (width < 535px) {
+  #ask-voice #voice-label,#chat-prompt kbd {display:none}
+  #chat-input {gap:5px;padding-inline:6px}
+  #assistant #agent-mode {font-size:12px;gap:6px}
+  #agent-mode::after {margin-left:3px}
+  #with-output {font-size:0;gap:0}
+  #chat-prompt {font-size:13px}
+  #chat-bar {gap:5px}
+  #assistant {--chat-width:calc(100% - 30px)}
+}
+@container workarea (width < 580px) {
+  #chat-input:has(#agent-access:not([hidden])) :is(#voice-label,#chat-prompt span) {display:none}
+  #chat-input:has(#agent-access:not([hidden])) #chat-prompt b {display:inline}
+  #assistant #agent-access {padding-inline:4px}
+}
+@container workarea (width < 445px) {
+  #chat-input:has(#agent-access:not([hidden])) #agent-mode {font-size:0;gap:0}
+}
+@container workarea (width < 380px) {
+  #assistant #agent-mode {font-size:0;gap:0}
+  #agent-mode::after {display:none}
+  .composing #chat-prompt span {display:none}
+  #chat-input {gap:2px}
+  #chat-location bdi {font-size:11px}
+  #chat-new {font-size:11px}
+}
+/* Files and a side preview can leave less than 200px for the terminal.
+   Keep the permission and prompt on separate rows in that split. */
+@container workarea (width < 320px) {
+  #chat-input {display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;gap:1px 3px;padding:3px 5px}
+  #agent-mode {grid-area:1/1;padding-inline:3px}
+  #assistant #agent-mode[aria-checked=false] {grid-column:1/4;justify-self:start;font-size:12px;gap:6px}
+  #agent-access {grid-area:1/2/2/4;justify-self:start}
+  #with-output {grid-area:1/4;padding-inline:3px}
+  #chat-prompt {grid-area:2/1}
+  #chat-prompt span,#ask-voice #voice-meter {display:none}
+  #chat-prompt b {display:inline}
+  #ask,#line-hint {grid-area:2/2;width:100%}
+  #ask-voice {grid-area:2/3}
+  #ask-voice #voice {padding-inline:4px}
+  #chat-send {grid-area:2/4;width:30px;height:30px}
+  #chat-bar {gap:2px;padding-inline:5px}
+  #chat-bar button,#chat-review .decisions button {padding-inline:5px}
+  #chat-review .decisions {flex-wrap:wrap;gap:4px}
+}
+@container workarea (width < 180px) {
+  #assistant #chat-prompt {display:none}
+  #ask,#line-hint {grid-column:1/3}
+  #chat-input:has(#agent-access:not([hidden])) #with-output {display:none}
+  #agent-access {grid-column:2/5}
+}
+@media (max-width:790px) {
+  footer:has(#memory:not([hidden])) #terminal-status {display:none}
+}
+footer:has(#notice:not(:empty)) :is(#chat-model,#memory) {display:none}
+#chat-review .field-name {font-size:11px;text-transform:capitalize;color:var(--muted);margin-top:9px}
+#chat-review pre {margin:3px 0 8px;font-size:13px}
+#chat-review details summary {font-size:12px;padding:3px 0;color:var(--muted)}
+#chat-review details pre {font-size:12px}
+#assistant button[data-confirm] {font-size:0;gap:0;color:var(--record)}
+#assistant button[data-confirm]>* {display:none}
+#assistant button[data-confirm]::after {font-size:13px;content:attr(data-confirm)}
+.chat-reset {width:var(--chat-width);margin:0 auto 16px;padding-block:10px;font-size:12px;text-align:center;color:var(--muted);border-top:1px solid var(--line)}
+/* Answers keep the terminal's palette and use native text selection. */
+.chat-output.formatted {white-space:normal;line-height:1.58}
+.chat-output.formatted>:first-child {margin-top:0}
+.chat-output.formatted>:last-child {margin-bottom:0}
+.chat-output :is(p,ul,ol,blockquote) {margin:0 0 .75em}
+.chat-output :is(h2,h3,h4) {line-height:1.32;margin:1.15em 0 .48em;font-weight:630;letter-spacing:-.012em}
+.chat-output h2 {font-size:1.27em}
+.chat-output h3 {font-size:1.13em}
+.chat-output h4 {font-size:1em}
+.chat-output :is(ol,ul) {padding-inline-start:1.65em}
+.chat-output li::marker {color:var(--accent);font-weight:550}
+.chat-output li {padding-left:.18em;margin:.28em 0}
+.chat-output li :is(p,ol,ul) {margin:.22em 0}
+.chat-output li.task-item {list-style:none;position:relative}
+.chat-output li.task-item>span:first-child {position:absolute;left:-1.45em;color:var(--accent)}
+.chat-output blockquote {padding:2px 0 2px 13px;border-left:3px solid var(--accent);color:var(--muted)}
+.chat-output blockquote>:last-child {margin:0}
+.chat-output hr {margin:1.25em 0;border:0;border-top:1px solid var(--line)}
+.chat-link,.footnote {color:var(--muted)}
+.chat-output .table-scroll {max-width:100%;overflow:auto;scrollbar-width:thin;margin:.75em 0 1em}
+.chat-output table {border-collapse:collapse;text-align:left;width:100%;font-size:.92em;line-height:1.45}
+.chat-output :is(td,th) {min-width:6em;max-width:36em;padding:7px 11px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.chat-output th {color:var(--text);font-weight:600;background:var(--surface)}
+.chat-output .code-block {border:1px solid var(--line);border-radius:8px;overflow:hidden;margin:10px 0 14px}
+.chat-output .code-tools {background:var(--surface);border-bottom:1px solid var(--hairline);padding:5px 9px 5px 13px;font-size:12px;font-weight:500}
+.chat-output .code-tools button {color:var(--accent)}
+.chat-output .code-block pre {border-radius:0;margin:0;max-height:42cqh;scrollbar-width:thin}
+.chat-output :is(pre,.table-scroll):focus-visible {outline:1px solid var(--accent);outline-offset:-1px}

@@ -7,10 +7,15 @@
 <key>CFBundleDisplayName</key><string>Tether</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>0.4.1</string>
-<key>CFBundleVersion</key><string>5</string>
+<key>CFBundleVersion</key><string>10</string>
 <key>CFBundleIconFile</key><string>tether.icns</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>LSMinimumSystemVersion</key><string>26.0</string>
+<key>NSDocumentsFolderUsageDescription</key><string>Tether uses Documents to run your commands and open projects in this folder and its subfolders.</string>
+<key>NSDesktopFolderUsageDescription</key><string>Tether uses Desktop to run your commands and open projects in this folder and its subfolders.</string>
+<key>NSDownloadsFolderUsageDescription</key><string>Tether uses Downloads to run your commands and open projects in this folder and its subfolders.</string>
+<key>NSMicrophoneUsageDescription</key><string>Voice uses your microphone to type what you say at the active prompt.</string>
+<key>NSSpeechRecognitionUsageDescription</key><string>Tether uses on-device speech recognition to turn your words into editable text.</string>
 <key>NSPrincipalClass</key><string>NSApplication</string>
 <key>NSHumanReadableCopyright</key><string>Tether contributors. MIT license. Bundled dependencies retain their licenses.</string>
 </dict></plist>

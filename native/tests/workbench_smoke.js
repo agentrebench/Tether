@@ -61,7 +61,7 @@ window.tetherUISmoke = async first => {
     check(first.element.isConnected&&!first.tab.element.querySelector('.divider'),'closing nested panes removes orphan dividers');
     await showSettings();
     const id=first.id;
-    for(const theme of ['light','gruvbox','dracula','dark','gruvbox-light','solarized']){
+    for(const theme of ['tether-light','tether','light','gruvbox','dracula','dark','gruvbox-light','solarized']){
       $('app-theme').value=theme;$('app-theme').dispatchEvent(new Event('change'));await pause(40);
       check(document.documentElement.dataset.theme===theme&&first.term.options.theme.background===appThemes[theme].p[0],'app and terminal palette '+theme);
     }

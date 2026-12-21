@@ -30,6 +30,13 @@ window.tetherUISmoke=async first=>{
     }
     monitor.maximize.click();await pause(80);
     check(!screen(agent).includes('Window too small'),'Agent picker adapts to short split pane');
+    const list=agent.element.querySelector('.provider-list');
+    await until(()=>{
+      const item=list?.querySelector('.provider[aria-current=true]');
+      if(!item)return false;
+      const row=item.getBoundingClientRect(),bounds=list.getBoundingClientRect();
+      return row.bottom>bounds.top&&row.top<bounds.bottom;
+    },'selected agent stays in view after docking Monitor');
     check(first.element.getBoundingClientRect().width>100&&agent.element.getBoundingClientRect().height>60&&monitor.element.getBoundingClientRect().height>60,'all three windows visible together');
     const parent=monitor.element.parentElement;
     const vertical=parent.classList.contains('vertical'),rect=agent.element.getBoundingClientRect(),before=vertical?rect.height:rect.width;

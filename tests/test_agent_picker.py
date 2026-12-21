@@ -238,3 +238,58 @@ def test_picker_remains_selectable_in_short_split_panes(rows, columns, message):
                 assert not message or message in text
                 await picker.app.cancel_and_wait_for_background_tasks()
     asyncio.run(render())
+
+
+def test_native_picker_emits_only_bounded_display_labels_and_deduplicates():
+    import json
+    from prompt_toolkit.filters import Condition
+    from prompt_toolkit.key_binding import KeyBindings
+    from tether.ui.native_picker import NativePicker
+
+    config = TetherConfig(provider="custom", api_model="model\x07\x1b]52;bad" + "x" * 2000,
+                          api_key="secret-one", api_keys={"anthropic": "secret-two"})
+    picker = SimpleNamespace(choices=agent_choices(config), selected=7, dialog=None, message="", choose=Mock())
+    data = []
+    bindings = KeyBindings()
+    adapter = NativePicker(picker, bindings, Condition(lambda: True), enabled=True, write=data.append)
+    adapter.render(None)
+    adapter.render(None)
+    assert len(data) == 1 and len(data[0]) < 16384
+    assert b"secret-" not in data[0]
+    assert data[0].count(b"\x1b") == data[0].count(b"\x07") == 1
+    payload = json.loads(data[0].decode().removeprefix("\x1b]777;tether;1;picker;").removesuffix("\x07"))
+    assert payload["selected"] == 7 and len(payload["rows"]) == 8
+    assert payload["rows"][0][0] == "Claude"
+    assert len(payload["rows"][-1][1]) == 90
+    assert all(c not in payload["rows"][-1][1] for c in "\x1b\x07")
+    picker.dialog = object()
+    adapter.render(None)
+    assert data[-1].endswith(b";settings\x07")
+    picker.dialog = None
+    picker.message = "m" * 3000
+    adapter.render(None)
+    assert data[-1].count(b"m" * 200) == 1
+    adapter.select(6)
+    picker.choose.assert_called_once_with()
+    assert picker.selected == 6 and not picker.message
+    adapter.finish("local")
+    assert data[-2].endswith(b";chosen;6\x07") and data[-1].endswith(b";closed\x07")
+    adapter.render(None)
+    assert len(data) == 5
+
+
+def test_native_picker_disabled_and_closed_output_leave_terminal_available():
+    from prompt_toolkit.filters import Condition
+    from prompt_toolkit.key_binding import KeyBindings
+    from tether.ui.native_picker import NativePicker
+
+    for enabled in (False, True):
+        picker = SimpleNamespace(choices=agent_choices(TetherConfig()), selected=0, dialog=None, message="")
+        bindings = KeyBindings()
+        broken_pipe = Mock(side_effect=BrokenPipeError)
+        adapter = NativePicker(picker, bindings, Condition(lambda: True), enabled=enabled, write=broken_pipe)
+        adapter.render(None)
+        adapter.finish(None)
+        assert broken_pipe.call_count == int(enabled)
+        assert not adapter.enabled
+        assert len(bindings.bindings) == (len(picker.choices) if enabled else 0)

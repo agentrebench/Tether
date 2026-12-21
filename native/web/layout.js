@@ -1,7 +1,7 @@
 'use strict';
 // One accessible pop-up at a time, shared by pane and Explorer controls.
 let dismissMenu = () => {};
-function showMenu({items, x, y, anchor, label}) {
+function showMenu({items, x, y, anchor, label, footnote}) {
   dismissMenu();
   const menu=document.createElement('div'), previous=anchor||document.activeElement;
   menu.className='context-menu';menu.setAttribute('role','menu');menu.setAttribute('aria-label',label);
@@ -13,9 +13,12 @@ function showMenu({items, x, y, anchor, label}) {
     if(restore&&previous?.isConnected)previous.focus();
   }
   const buttons=items.map(item=>{
-    const button=document.createElement('button');button.textContent=(item.checked===undefined?'':item.checked?'✓ ':'   ')+item.label;
-    button.setAttribute('role',item.checked===undefined?'menuitem':'menuitemcheckbox');
+    const button=document.createElement('button');button.textContent=(item.radio||item.checked===undefined?'':item.checked?'✓ ':'   ')+item.label;
+    button.setAttribute('role',item.radio?'menuitemradio':item.checked===undefined?'menuitem':'menuitemcheckbox');
     if(item.checked!==undefined)button.setAttribute('aria-checked',String(item.checked));
+    if(item.description){
+      const hint=document.createElement('small');hint.textContent=item.description;button.append(hint);
+    }
     if(item.id)button.id=item.id;
     button.disabled=!!item.disabled;button.tabIndex=-1;
     button.onclick=()=>{close();item.action();};menu.append(button);return button;
@@ -28,15 +31,22 @@ function showMenu({items, x, y, anchor, label}) {
       enabled[event.key==='Home'?0:event.key==='End'?enabled.length-1:(index+(event.key==='ArrowUp'?-1:1)+enabled.length)%enabled.length]?.focus();
     }else if(event.key==='Escape'||event.key==='Tab'){event.preventDefault();event.stopPropagation();close(true);}
   }
+  if(footnote){
+    const note=document.createElement('p');note.textContent=footnote;menu.append(note);
+    menu.classList.add('choice-menu');
+  }
   document.body.append(menu);
+  if(anchor&&y+menu.offsetHeight>innerHeight-4)y=anchor.getBoundingClientRect().top-menu.offsetHeight-4;
   menu.style.left=Math.max(4,Math.min(x,innerWidth-menu.offsetWidth-4))+'px';
   menu.style.top=Math.max(4,Math.min(y,innerHeight-menu.offsetHeight-4))+'px';
   document.addEventListener('pointerdown',outside,true);document.addEventListener('keydown',key,true);
   window.addEventListener('blur',close);window.addEventListener('resize',close);
-  buttons.find(button=>!button.disabled)?.focus();dismissMenu=close;
+  (buttons.find(button=>button.matches('[role=menuitemradio][aria-checked=true]:enabled'))||
+    buttons.find(button=>!button.disabled))?.focus();dismissMenu=close;
 }
 // Shared pointer/keyboard splitters. Only pane geometry changes; PTYs survive.
-function createDivider({container, first, second, vertical=false, reverse=false, label, initial=.5, changed=()=>{}, persist=()=>{}, pixels=false}) {
+function createDivider({container, first, second, vertical=false, reverse=false, label, initial=.5,
+                        changed=()=>{}, persist=()=>{}, pixels=false, limits, reset=initial}) {
   const bar=document.createElement('div');bar.className='divider '+(vertical?'row-divider':'column-divider');
   bar.tabIndex=0;bar.setAttribute('role','separator');bar.setAttribute('aria-label',label);
   bar.setAttribute('aria-orientation',vertical?'horizontal':'vertical');
@@ -45,11 +55,12 @@ function createDivider({container, first, second, vertical=false, reverse=false,
   const extent=()=>vertical?container.clientHeight:container.clientWidth;
   function apply(next,save=false) {
     const total=extent()-6;if(total<=0)return;
-    const minimum=vertical?Math.min(90,total*.25):Math.min(140,total*.25);
-    const size=Math.max(minimum,Math.min(total-minimum,pixels?next:next*total));
+    const edge=vertical?Math.min(90,total*.25):Math.min(140,total*.25);
+    const [minimum,maximum]=limits ? limits(total) : [edge,total-edge];
+    const size=Math.max(minimum,Math.min(maximum,pixels?next:next*total));
     value=pixels?size:size/total;
     first.style.flex=`0 0 ${pixels?size+'px':`calc(${value*100}% - ${6*value}px)`}`;second.style.flex='1 1 0';
-    bar.setAttribute('aria-valuenow',String(Math.round(size/total*100)));bar.setAttribute('aria-valuemin',String(Math.ceil(minimum/total*100)));bar.setAttribute('aria-valuemax',String(Math.floor((total-minimum)/total*100)));
+    bar.setAttribute('aria-valuenow',String(Math.round(size/total*100)));bar.setAttribute('aria-valuemin',String(Math.round(minimum/total*100)));bar.setAttribute('aria-valuemax',String(Math.round(maximum/total*100)));
     changed();if(save)persist(value);
   }
   function flush(){cancelAnimationFrame(frame);frame=0;if(pending!==undefined){apply(pending);pending=undefined;}}
@@ -91,7 +102,7 @@ function createDivider({container, first, second, vertical=false, reverse=false,
     if(![negative,positive,'Home','End'].includes(event.key))return;event.preventDefault();
     const delta=pixels?20:.03;apply(event.key==='Home'?0:event.key==='End'?(pixels?extent():1):value+(event.key===negative?-delta:delta)*(reverse?-1:1),true);
   });
-  bar.addEventListener('dblclick',()=>apply(initial,true));
+  bar.addEventListener('dblclick',()=>apply(reset,true));
   first.after(bar);
   const observer=new ResizeObserver(()=>{bar.hidden=first.hidden||second.hidden;if(!bar.hidden)apply(value);});observer.observe(container);
   const visibility=new MutationObserver(()=>{bar.hidden=first.hidden||second.hidden;if(!bar.hidden)apply(value);});

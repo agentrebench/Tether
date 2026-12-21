@@ -90,6 +90,19 @@ def end_session(name):
     return {"protocol": 1, "ended": result.returncode == 0}
 
 
+def active_pane(name):
+    """Resolve a saved session's shell, never a path from terminal output."""
+    validate_session(name)
+    tmux = tmux_executable()
+    if not tmux:
+        raise ValueError("tmux is not installed.")
+    result = _tmux(tmux, "display-message", "-p", "-t", "=" + name + ":", "#{pane_pid}")
+    pid = result.stdout.strip()
+    if result.returncode or not pid.isdecimal() or not 1 < int(pid) < 2**31:
+        raise ValueError("The saved shell is not ready.")
+    return {"protocol": 1, "pid": int(pid)}
+
+
 def tmux_attach_command(session, shell, env, cwd, conf):
     """Attach to a saved session, or start it with the themed login shell.
 
@@ -200,7 +213,13 @@ def run_shell(config, override=None, session=None):
                     pass
 
     try:
-        env = appearance.environment(dict(os.environ))
+        environment = dict(os.environ)
+        slot = environment.pop("TETHER_SHELL_LINK", "")
+        integration = ""
+        if slot and not session and Path(appearance.shell).name == "zsh":
+            from .ui.native_shell import zsh_link
+            integration = zsh_link(slot)
+        env = appearance.environment(environment, zsh_integration=integration)
         env.pop("TETHER_NATIVE_ACTIVITY", None)
         if getattr(sys, "frozen", False):
             for name in ("LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"):
@@ -255,6 +274,9 @@ def run_shell(config, override=None, session=None):
 
 def run_native_app(args):
     try:
+        if args.action == "assistant":
+            from .resident import run_assistant
+            return run_assistant()
         if args.cwd:
             target = Path(args.cwd).expanduser().resolve(strict=True)
             if not target.is_dir():
@@ -267,7 +289,8 @@ def run_native_app(args):
             return cmd_start(argparse.Namespace(compact=True, plain=False, port=None,
                             model=None, gguf_dirs=[], resume="", resume_last=False))
         if args.action == "sessions":
-            write_json(list_sessions())
+            name = getattr(args, "session", None)
+            write_json(active_pane(name) if name else list_sessions())
             return 0
         if args.action == "end-session":
             write_json(end_session(getattr(args, "session", None)))

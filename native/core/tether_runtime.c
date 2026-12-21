@@ -33,6 +33,7 @@ typedef struct {
     int output_fd;
     bool pty;
     bool defer_tty;
+    bool own_group;
     bool closing;
     bool forced;
     bool reaped;
@@ -226,6 +227,7 @@ tt_session_id tt_runtime_spawn(tt_runtime *runtime, const tt_launch *launch,
     session->pid = child;
     session->input_fd = fd[0]; session->output_fd = fd[1];
     session->pty = launch->pty; session->defer_tty = launch->defer_tty;
+    session->own_group = launch->own_group;
     return session->id;
 }
 
@@ -320,6 +322,11 @@ static void check_exit(tt_session *session) {
     int status = 0;
     pid_t result = waitpid(session->pid, &status, WNOHANG);
     if (result == session->pid) {
+        /* A crashed agent cannot reap its model server. Its helper created a
+         * private session with setsid(), so only its remaining group belongs
+         * to this launch. Never apply this to ordinary user terminals. */
+        if (session->own_group && !session->pty)
+            (void)safe_signal_group(session->pid, SIGKILL);
         session->reaped = true;
         session->exit_code = WIFEXITED(status) ? WEXITSTATUS(status) :
                              WIFSIGNALED(status) ? 128 + WTERMSIG(status) : 125;

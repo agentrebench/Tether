@@ -25,6 +25,7 @@ from .core.config import (
     provider_model,
 )
 from .core.logging import setup_logging, get_logger
+from .ui.native_activity import native_display_enabled
 from . import __version__
 
 
@@ -241,13 +242,14 @@ def _find_gguf_in_dir(directory: Path) -> list[Path]:
 
         m = _SPLIT_GGUF_RE.match(f.name)
         if m:
-            base, idx, _total = m.group(1), m.group(2), m.group(3)
+            base, idx, total = m.groups()
             if base in seen_splits:
                 continue           # already recorded the first shard
             seen_splits.add(base)
             if idx != "00001":
                 continue           # stray shard without 00001 -- skip
-            ggufs.append(f)
+            if len(_split_gguf_parts(f)) == int(total):
+                ggufs.append(f)
         else:
             ggufs.append(f)
 
@@ -409,7 +411,12 @@ def discover_models(extra_dirs: list[Path] | None = None) -> list[DiscoveredMode
 
 
 def _get_total_memory_bytes() -> int:
-    """Get total system memory from /proc/meminfo."""
+    """Get installed memory on macOS or Linux."""
+    if sys.platform == "darwin":
+        try:
+            return int(subprocess.check_output(["/usr/sbin/sysctl", "-n", "hw.memsize"], timeout=3))
+        except (OSError, subprocess.SubprocessError, ValueError):
+            return 0
     try:
         with open("/proc/meminfo") as f:
             for line in f:
@@ -817,33 +824,29 @@ def select_model(config: TetherConfig, extra_dirs: list[Path] | None = None) -> 
         print(dim("  Download a GGUF model to ~/.cache/huggingface/hub/ or place one in the project directory."))
         return None
 
-    # Check if config has a saved model that still exists
-    if config.model_path:
-        saved = Path(config.model_path)
-        if saved.exists():
-            # Find index of saved model for default selection
-            for i, m in enumerate(models):
-                if m.path == saved:
-                    break
+    # The native picker already shows the local model. Keep the full
+    # interactive list whenever a choice or conversion is required.
+    single_native = len(models) == 1 and models[0].format == "gguf" and native_display_enabled()
+    if not single_native:
+        print(f"  {bold('Select a model')}")
+        print()
 
-    print(f"  {bold('Select a model')}")
-    print()
+        for i, m in enumerate(models):
+            num = f"  {CYAN}{i + 1}{RESET}"
+            fmt_tag = f"{GREEN}gguf{RESET}" if m.format == "gguf" else f"{YELLOW}safetensors{RESET}"
+            ctx_tag = f"{DIM}ctx:{RESET}{m.context_human}" if m.context_length else ""
+            default_marker = ""
+            if config.model_path and Path(config.model_path) == m.path:
+                default_marker = f" {MAGENTA}(last used){RESET}"
+            src = f"{DIM}{m.source}{RESET}"
+            print(f"{num}  {m.name}  {fmt_tag}  {m.size_human}  {ctx_tag}  {src}{default_marker}")
 
-    for i, m in enumerate(models):
-        num = f"  {CYAN}{i + 1}{RESET}"
-        fmt_tag = f"{GREEN}gguf{RESET}" if m.format == "gguf" else f"{YELLOW}safetensors{RESET}"
-        ctx_tag = f"{DIM}ctx:{RESET}{m.context_human}" if m.context_length else ""
-        default_marker = ""
-        if config.model_path and Path(config.model_path) == m.path:
-            default_marker = f" {MAGENTA}(last used){RESET}"
-        src = f"{DIM}{m.source}{RESET}"
-        print(f"{num}  {m.name}  {fmt_tag}  {m.size_human}  {ctx_tag}  {src}{default_marker}")
-
-    print()
+        print()
 
     # If there's only one model, auto-select it
     if len(models) == 1:
-        print(dim("  Auto-selected the only available model."))
+        if not single_native:
+            print(dim("  Auto-selected the only available model."))
         selected = models[0]
     else:
         # Find default
@@ -935,6 +938,8 @@ def select_model(config: TetherConfig, extra_dirs: list[Path] | None = None) -> 
     # Save selection
     config.model_path = str(selected.path)
     config.save()
+    if single_native:
+        return selected.path
 
     print()
     ctx_k = config.context_size / 1024
@@ -964,6 +969,10 @@ def find_gguf_model() -> Path | None:
 def find_llama_server() -> Path | None:
     if LLAMA_SERVER_BIN.exists():
         return LLAMA_SERVER_BIN
+    # A source checkout can share the app's per-user installation.
+    installed = CONFIG_DIR / "llama.cpp/build/bin/llama-server"
+    if not os.environ.get("TETHER_LLAMA_CPP_DIR") and installed.is_file():
+        return installed
     which = shutil.which("llama-server")
     if which:
         return Path(which)
@@ -1111,8 +1120,7 @@ def _build_server_cmd(config: TetherConfig, model: Path) -> list[str]:
         "--port", str(config.port),
         "-c", str(config.context_size),
         "-ngl", str(config.gpu_layers),
-        "--host", "0.0.0.0",
-        "--no-mmap",
+        "--host", config.host,
         "--flash-attn", "on",
         "--cont-batching",
         "-np", str(config.parallel_slots),
@@ -1210,8 +1218,8 @@ def _tail_last_log_line(log_path: Path) -> str:
 
 
 def _format_model_size(model: Path) -> str:
-    """Human-readable file size."""
-    size = model.stat().st_size
+    """Total size of the model, including split GGUF shards."""
+    size = _total_size(_split_gguf_parts(model))
     if size >= 1 << 30:
         return f"{size / (1 << 30):.1f} GB"
     return f"{size / (1 << 20):.0f} MB"
@@ -1242,16 +1250,18 @@ def _launch_server_background(config: TetherConfig, model_override: Path | None 
     # so the parent's handle is closed right after spawning.
     log_file = open(log_path, "w")
 
-    model_size = _format_model_size(model)
+    native = native_display_enabled()
+    if not native:
+        model_size = _format_model_size(model)
 
-    print()
-    print(f"  {BOLD}TETHER{RESET} {DIM}— starting inference engine{RESET}")
-    print()
-    print(f"  {DIM}model{RESET}    {model.name} ({model_size})")
-    print(f"  {DIM}context{RESET}  {config.context_size:,} tokens")
-    print(f"  {DIM}gpu{RESET}      {'all layers offloaded' if config.gpu_layers == -1 else f'{config.gpu_layers} layers'}")
-    print(f"  {DIM}slots{RESET}    {config.parallel_slots}")
-    print()
+        print()
+        print(f"  {BOLD}TETHER{RESET} {DIM}— starting inference engine{RESET}")
+        print()
+        print(f"  {DIM}model{RESET}    {model.name} ({model_size})")
+        print(f"  {DIM}context{RESET}  {config.context_size:,} tokens")
+        print(f"  {DIM}gpu{RESET}      {'all layers offloaded' if config.gpu_layers == -1 else f'{config.gpu_layers} layers'}")
+        print(f"  {DIM}slots{RESET}    {config.parallel_slots}")
+        print()
 
     try:
         proc = subprocess.Popen(
@@ -1279,6 +1289,9 @@ def _launch_server_background(config: TetherConfig, model_override: Path | None 
         status = _server_health_status(config)
 
         if status == "ok":
+            if native:
+                print("\r\033[K", end="", flush=True)
+                return proc
             # clear the status line and print success
             print(f"\r\033[K  {GREEN}● ready{RESET}  {DIM}{time_str}{RESET}  llama-server listening on port {config.port} (pid {proc.pid})")
             print()
@@ -1298,6 +1311,15 @@ def _launch_server_background(config: TetherConfig, model_override: Path | None 
             print()
             print(dim(f"  full log: {log_path}"))
             return None
+
+        if native:
+            # Avoid filling the conversation with server diagnostics. Errors
+            # above still show the failure and the path to the full log.
+            width = max(1, shutil.get_terminal_size().columns - 1)
+            progress = f"  {spinner} Loading local model  {time_str}"[:width]
+            print(f"\r\033[K{CYAN}{progress}{RESET}", end="", flush=True)
+            time.sleep(0.5)
+            continue
 
         # get last log line for context
         log_line = _tail_last_log_line(log_path)
@@ -2091,7 +2113,7 @@ def build_parser() -> argparse.ArgumentParser:
     theme_parser.add_argument("--file", help="Local zsh theme file for the custom theme")
 
     native_parser = subparsers.add_parser("native-app", help=argparse.SUPPRESS)
-    native_parser.add_argument("action", choices=["settings", "save-settings", "shell", "agent", "sessions", "end-session"])
+    native_parser.add_argument("action", choices=["settings", "save-settings", "shell", "agent", "assistant", "sessions", "end-session"])
     native_parser.add_argument("--theme", help=argparse.SUPPRESS)
     native_parser.add_argument("--tmux", dest="session", help=argparse.SUPPRESS)
     native_parser.add_argument("--cwd", help=argparse.SUPPRESS)

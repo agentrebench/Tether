@@ -7,7 +7,7 @@ window.tetherUISmoke=async first=>{
   const until=async(test,label)=>{const start=Date.now();while(!test()){if(Date.now()-start>10000)throw Error(label+' timed out');await pause(35);}checks.push(label);};
   const row=path=>[...document.querySelectorAll('.file-row')].find(item=>item.title===path);
   let agent,monitor,resizeCount=0,resizeDuringDrag=0;
-  const dragEvents=[];
+  const dragEvents=[],resizeEvents=[];
   for(const type of ['pointerdown','pointermove','pointerup'])document.addEventListener(type,event=>{
     if(dragEvents.length===60)dragEvents.shift();
     dragEvents.push({type,target:event.target.className,x:event.clientX,y:event.clientY,moving:document.body.classList.contains('moving-pane')});
@@ -46,7 +46,12 @@ window.tetherUISmoke=async first=>{
     await request('testDrag',{x:source.left+25,y:source.top+14,endX:target.left+12,endY:target.top+target.height/2});await pause(180);
     check(monitor.element.parentElement===agent.element.parentElement&&monitor.element.parentElement.firstElementChild===monitor.element,'native title drag docks Monitor left of Agent');
     check(!document.body.classList.contains('moving-pane')&&!document.querySelector('.pane-drop-hint'),'title drag cleans up');
-    const subscription=agent.term.onResize(()=>{resizeCount++;if(layoutDragging())resizeDuringDrag++;});
+    const subscription=agent.term.onResize(({cols,rows})=>{
+      resizeCount++;
+      if(layoutDragging())resizeDuringDrag++;
+      if(resizeEvents.length < 32)resizeEvents.push({cols,rows,width:agent.term.element.parentElement.clientWidth,
+        proposed:agent.fit.proposeDimensions(),time:Math.round(performance.now())});
+    });
     // Put Agent above siblings, then repeatedly drag the width divider.
     movePane(agent,'left');await pause(250);resizeCount=0;
     for(const delta of [65,-90,45]){
@@ -90,5 +95,5 @@ window.tetherUISmoke=async first=>{
     send({type:'input',id:first.id,data:"printf 'MOVE_%s\\n' SURVIVED\r"});
     await until(()=>screen(first).includes('MOVE_SURVIVED'),'original shell survives all moves');
     send({type:'smoke',result:{ok:true,checks,resizeCount,resizeDuringDrag,modelRequests:0,viewport:{width:innerWidth,height:innerHeight}}});
-  }catch(error){send({type:'smoke',result:{ok:false,checks,error:error.message,stack:error.stack,agentScreen:agent&&panes.has(agent.id)?screen(agent):'',resizeCount,resizeDuringDrag,dragEvents}});}
+  }catch(error){send({type:'smoke',result:{ok:false,checks,error:error.message,stack:error.stack,agentScreen:agent&&panes.has(agent.id)?screen(agent):'',resizeCount,resizeDuringDrag,dragEvents,resizeEvents}});}
 };

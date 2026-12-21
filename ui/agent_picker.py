@@ -1,4 +1,4 @@
-"""Terminal-only welcome screen and provider selection, before engine startup."""
+"""Terminal welcome screen and provider selection, before engine startup."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -21,6 +21,7 @@ from prompt_toolkit.styles import Style
 from prompt_toolkit.widgets import Box
 
 from ..core.config import TetherConfig, apply_provider_selection, default_provider_model
+from .native_picker import NativePicker
 from .workspace import clean_label, provider_identity
 
 
@@ -46,7 +47,7 @@ def agent_choices(config: TetherConfig) -> list[AgentChoice]:
         model = config.api_model if provider == config.provider else default_provider_model(provider)
         setup = ""
         if provider == "local":
-            model = Path(config.model_path).name if config.model_path else "Choose a GGUF model"
+            model = Path(config.model_path).stem.split("-00001-of-")[0] if config.model_path else "Choose a GGUF model"
             status = "On your machine"
         elif provider == "codex":
             status = "Codex CLI login"
@@ -151,10 +152,11 @@ class AgentPicker:
         def dismiss(event):
             self.close_dialog()
 
+        self.native = NativePicker(self, bindings, no_dialog)
         self.menu = FormattedTextControl(self._rows, focusable=True, show_cursor=False,
                                         get_cursor_position=lambda: Point(0, self.selected * self._row_height()))
         panel = HSplit([
-            Window(FormattedTextControl("◇ TETHER"), height=1, align=WindowAlign.CENTER, style="class:brand"),
+            Window(FormattedTextControl("TETHER"), height=1, align=WindowAlign.CENTER, style="class:brand"),
             Window(self.orb, height=lambda: 7 if self._roomy() else 3 if self._rows_available() >= 20 else 1),
             Window(FormattedTextControl("Select your agent"), height=1, align=WindowAlign.CENTER, style="class:title"),
             ConditionalContainer(Window(FormattedTextControl("Who are we building with today?"), height=1,
@@ -173,11 +175,11 @@ class AgentPicker:
         self.app = Application(
             layout=Layout(self.root, focused_element=self.menu),
             key_bindings=bindings, input=input, output=output, full_screen=True, mouse_support=True,
-            refresh_interval=0.05, min_redraw_interval=0.04,
+            refresh_interval=None if self.native.enabled else 0.05, min_redraw_interval=0.04,
             color_depth=ColorDepth.DEPTH_1_BIT if "NO_COLOR" in os.environ else None,
             style=Style.from_dict({
                 "welcome": "bg:#101116 #dedee5",
-                "brand": "#b69af8 bold",
+                "brand": "#83e1c2 bold",
                 "title": "#eeeeF4 bold",
                 "muted": "#9193a5",
                 "choice": "bg:#252c40 noreverse bold",
@@ -195,6 +197,8 @@ class AgentPicker:
             }),
         )
         self.app.ttimeoutlen = 0.1
+        if self.native.enabled:
+            self.app.after_render += self.native.render
 
     def _roomy(self):
         return self._rows_available() >= 36
@@ -288,10 +292,14 @@ class AgentPicker:
         self.app.invalidate()
 
     def run(self):
+        provider = None
         try:
-            return self.app.run()
+            provider = self.app.run()
+            return provider
         except (EOFError, KeyboardInterrupt):
             return None
+        finally:
+            self.native.finish(provider)
 
 
 def select_agent(config: TetherConfig) -> bool:

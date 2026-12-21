@@ -356,7 +356,10 @@ def test_native_saved_session_survives_hangup_and_reattaches(tmp_path):
         listing = helper("sessions")
         assert listing["tmux"] is True
         assert listing["sessions"] == [{"name": "keep-1", "cwd": str(home)}]
+        before = helper("sessions", "--tmux", "keep-1")
+        assert before["pid"] > 1
         child, master = attach()
+        assert before == helper("sessions", "--tmux", "keep-1")
         os.write(master, b"printf '\\nAGAIN:%s\\n' \"$NATIVE_MARK\"\n")
         _read_until(master, b"AGAIN:kept")
         assert hangup(child, master) >= 0
@@ -370,3 +373,127 @@ def test_native_saved_session_survives_hangup_and_reattaches(tmp_path):
         subprocess.run([native_app.tmux_executable(), "-S", str(socket), "kill-server"],
                        capture_output=True, timeout=5)
         shutil.rmtree(socket_dir, ignore_errors=True)
+
+
+def test_success_only_after_an_active_completed_turn():
+    messages = []
+    activity = NativeActivity(enabled=True, write=messages.append)
+    activity.stream(StreamEvent(type="model_started"))
+    activity.idle(completed=True)
+    activity.idle()
+    activity.stream(StreamEvent(type="model_started"))
+    activity.idle()  # interruption
+    activity.idle(completed=True)  # late completion
+    assert phases(messages) == ["thinking", "success", "idle", "thinking", "idle"]
+
+
+def test_local_server_uses_configured_interface_and_shared_install(tmp_path, monkeypatch):
+    from tether import cli
+    server = tmp_path / "llama.cpp/build/bin/llama-server"
+    server.parent.mkdir(parents=True)
+    server.touch()
+    monkeypatch.setattr(cli, "CONFIG_DIR", tmp_path)
+    monkeypatch.setattr(cli, "LLAMA_SERVER_BIN", tmp_path / "missing")
+    monkeypatch.delenv("TETHER_LLAMA_CPP_DIR", raising=False)
+    for host in ("127.0.0.1", "localhost"):
+        command = cli._build_server_cmd(TetherConfig(host=host), tmp_path / "model.gguf")
+        assert command[0] == str(server)
+        assert command[command.index("--host") + 1] == host
+        assert "--no-mmap" not in command
+
+
+def test_split_model_requires_every_shard(tmp_path):
+    from tether.cli import _find_gguf_in_dir
+    first = tmp_path / "example-00001-of-00002.gguf"
+    last = tmp_path / "example-00002-of-00002.gguf"
+    first.touch()
+    assert not _find_gguf_in_dir(tmp_path)
+    last.touch()
+    assert _find_gguf_in_dir(tmp_path) == [first]
+
+
+def test_native_single_local_model_keeps_chat_clear(tmp_path, monkeypatch, capsys):
+    from tether import cli
+    model = tmp_path / "local.gguf"
+    model.touch()
+    config = TetherConfig(context_size=32768)
+    monkeypatch.setattr(config, "save", Mock())
+    monkeypatch.setattr(cli, "native_display_enabled", lambda: True)
+    monkeypatch.setattr(cli, "CONFIG_DIR", tmp_path)
+    models = [cli.DiscoveredModel("local", model, "gguf", 123, "local")]
+    monkeypatch.setattr(cli, "discover_models", lambda **kwargs: models)
+    assert cli.select_model(config) == model
+    assert not capsys.readouterr().out
+    config.save.assert_called_once()
+    monkeypatch.setattr(cli, "find_llama_server", lambda: "server")
+    monkeypatch.setattr(cli, "_server_health_status", Mock(side_effect=["loading", "ok"]))
+    monkeypatch.setattr(cli.time, "sleep", lambda _: None)
+    proc = Mock()
+    proc.poll.return_value = None
+    monkeypatch.setattr(cli.subprocess, "Popen", Mock(return_value=proc))
+    assert cli._launch_server_background(config, model) is proc
+    output = capsys.readouterr().out
+    assert "Loading local model" in output and "listening on port" not in output
+    assert output.endswith("\r\033[K") and "\n" not in output
+    models.append(cli.DiscoveredModel("second", tmp_path / "second.gguf", "gguf", 321, "local"))
+    monkeypatch.setattr("builtins.input", lambda prompt: "2")
+    assert cli.select_model(config) == models[1].path
+    assert "Select a model" in capsys.readouterr().out
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="Native macOS PTY contract")
+@pytest.mark.parametrize("theme", ["inherit", "minimal"])
+def test_native_zsh_command_handoff_and_browse_preserve_live_shell(tmp_path, theme):
+    import base64
+
+    home, destination = tmp_path / "home", tmp_path / "case ' $(touch INJECTED) 🦑"
+    home.mkdir()
+    destination.mkdir()
+    slot = tmp_path / "pending"
+    rc = home / ".zshrc"
+    startup = "PROMPT='ACTIVE> '; HISTFILE=''; export PRESERVED=first\n"
+    rc.write_text(startup)
+    master, slave = os.openpty()
+    env = dict(os.environ, HOME=str(home), ZDOTDIR=str(home), SHELL="/bin/zsh",
+               TETHER_CONFIG_DIR=str(tmp_path / "config"), TERM="xterm-256color",
+               TETHER_SHELL_LINK=str(slot), PYTHONPATH=str(Path(__file__).resolve().parents[2]))
+    child = subprocess.Popen([sys.executable, "-m", "tether", "native-app", "shell", "--theme", theme,
+                              "--cwd", str(home)], stdin=slave, stdout=slave, stderr=slave, env=env,
+                             start_new_session=True)
+    os.close(slave)
+    try:
+        ready = b"shell;editing\x07"
+        _read_until(master, ready)
+        group = os.tcgetpgrp(master)
+        key = b"\x1b[777;1~"
+        draft = 'touch NOT_RUN ; echo "🦑"'.encode()
+        os.write(master, draft)
+        slot.write_text("C" + str(destination))
+        os.write(master, key)
+        _read_until(master, b"shell;moved\x07")
+        assert not slot.exists()
+        slot.write_text("L0acf45")
+        os.write(master, key)
+        _read_until(master, b"shell;line;0acf45;" + base64.b64encode(draft) + b"\x07")
+        assert not slot.exists()
+        os.write(master, b"""printf 'WORKSPACE-%s-%s\\n' "$PRESERVED" "$PWD"\r""")
+        output = _read_until(master, ready)
+        assert b"WORKSPACE-first-" + str(destination).encode() in output
+        assert b"shell;begin\x07" in output and b"shell;end;0\x07" in output
+        assert os.tcgetpgrp(master) == group
+        assert not any(tmp_path.rglob("NOT_RUN")) and not any(tmp_path.rglob("INJECTED"))
+        assert rc.read_text() == startup
+        os.write(master, b"exit\r")
+        deadline = time.monotonic() + 4
+        while child.poll() is None and time.monotonic() < deadline:
+            if select.select([master], [], [], .05)[0]:
+                try:
+                    os.read(master, 65536)
+                except OSError:
+                    break
+        assert child.wait(timeout=5) == 0
+    finally:
+        os.close(master)
+        if child.poll() is None:
+            child.terminate()
+            child.wait(timeout=5)

@@ -27,21 +27,25 @@ function sourceType(path, content='') {
 function createSourceHighlighter() {
   let worker, timer, finish, url;
   function cancel() { if(worker)worker.terminate(); worker=null; if(url)URL.revokeObjectURL(url);url=null;clearTimeout(timer); if(finish)finish(null); finish=null; }
-  function highlight(code,language) {
+  function run(payload,valid) {
     cancel();
-    if(!language || code.length>64000)return Promise.resolve(null);
     return new Promise(resolve=>{
       finish=resolve;
       try {
         url=URL.createObjectURL(new Blob([window.tetherSyntaxWorkerSource],{type:'text/javascript'}));
         worker=new Worker(url);
-        worker.onmessage=event=>{const html=event.data;finish=null;cancel();resolve(typeof html==='string'&&html.length<=1048576?html:null);};
+        worker.onmessage=event=>{finish=null;cancel();resolve(valid(event.data)?event.data:null);};
         worker.onerror=()=>cancel(); timer=setTimeout(cancel,2000);
-        worker.postMessage({code,language});
+        worker.postMessage(payload);
       }catch(_){cancel();}
     });
   }
-  return {highlight,cancel};
+  function highlight(code,language) {
+    if(!language || code.length>64000){cancel();return Promise.resolve(null);}
+    return run({code,language},html=>typeof html==='string'&&html.length<=1048576);
+  }
+  const parseReply=reply=>run({reply},tree=>tree?.type==='root'&&Array.isArray(tree.children));
+  return {highlight,parseReply,cancel};
 }
 function sourceLines(code,html) {
   const list=document.createElement('ol');list.className='file-lines';

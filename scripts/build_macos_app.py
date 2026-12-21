@@ -6,7 +6,7 @@ offline rebuild uses build/native/vendor and installed npm dependencies.
 """
 from __future__ import annotations
 
-from build_native_web import build_syntax
+from build_native_web import build_syntax, copy_squid
 
 import argparse
 import hashlib
@@ -14,6 +14,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import plistlib
 import shutil
 import subprocess
 import sys
@@ -39,13 +40,43 @@ def verify(path, expected):
         raise SystemExit(f"Checksum mismatch: {path}")
 
 
+def bundle_id(identity, *, development=False, distribution=False):
+    """Do not compete with the installed app for a macOS privacy decision."""
+    if development:
+        return "ai.tether.desktop.preview" if identity == "-" else "ai.tether.desktop.development"
+    if identity == "-" and not distribution:
+        return "ai.tether.desktop.local"
+    return "ai.tether.desktop"
+
+
+def sign_local_app(app, identity, *, development):
+    # A development build needs only the responsible GUI process signed with
+    # the development key. The bundled subprocesses have their own ad hoc
+    # signatures. Never request a network timestamp for local development.
+    options = ["--force", "--sign", identity]
+    if identity != "-":
+        options += ["--options", "runtime", "--timestamp=none" if development else "--timestamp"]
+    child_options = ["--force", "--sign", "-"] if development else options
+    for binary in ("tether", "btop"):
+        run("/usr/bin/codesign", *child_options, app / "Contents/Resources/bin" / binary)
+    run("/usr/bin/codesign", *options, "--entitlements", ROOT / "native/macos/entitlements.plist", app)
+    run("/usr/bin/codesign", "--verify", "--deep", "--strict", app)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--fetch", action="store_true", help="download missing pinned vendor inputs")
     parser.add_argument("--reuse-engine", action="store_true", help="use an already rebuilt dist/native-engine/tether directory")
+    variant = parser.add_mutually_exclusive_group()
+    variant.add_argument("--development", action="store_true",
+                         help="isolate a local test app in dist/session and sign just its host with APPLE_SIGNING_IDENTITY")
+    variant.add_argument("--distribution", action="store_true", help="retain the installed app ID for DMG packaging")
     args = parser.parse_args()
     if platform.system() != "Darwin" or platform.machine() != "arm64":
         raise SystemExit("This package target currently requires Apple Silicon macOS 26+.")
+    identity = os.environ.get("APPLE_SIGNING_IDENTITY") or "-"
+    identifier = bundle_id(identity, development=args.development, distribution=args.distribution)
+    app = ROOT / "dist" / ("session" if args.development else "macos") / "Tether.app"
     VENDOR.mkdir(parents=True, exist_ok=True)
     for name, (url, digest) in ASSETS.items():
         path = VENDOR / name
@@ -71,7 +102,8 @@ def main():
         if not manifest.exists() or json.loads(manifest.read_text())["version"] != version:
             raise SystemExit("Run npm ci in desktop/ to install the locked terminal renderer.")
     if not args.reuse_engine:
-        run(sys.executable, ROOT / "scripts/build_binary.py", "--onedir")
+        env = dict(os.environ, APPLE_SIGNING_IDENTITY="-") if args.development else os.environ
+        run(sys.executable, ROOT / "scripts/build_binary.py", "--onedir", env=env)
     engine_dir = ROOT / "dist/native-engine/tether"
     engine = engine_dir / "tether"
     if not engine.is_file() or not (engine_dir / "_internal").is_dir():
@@ -82,16 +114,20 @@ def main():
     run(cmake, "-S", ROOT / "native", "-B", build, "-DCMAKE_BUILD_TYPE=Release", *options)
     run(cmake, "--build", build, "--parallel", "4")
     run(shutil.which("ctest") or "/opt/homebrew/bin/ctest", "--test-dir", build, "--output-on-failure")
-    app = ROOT / "dist/macos/Tether.app"
     if app.exists():
         shutil.rmtree(app)
     shutil.copytree(build / "Tether.app", app)
+    info_path = app / "Contents/Info.plist"
+    info = plistlib.loads(info_path.read_bytes())
+    info["CFBundleIdentifier"] = identifier
+    info_path.write_bytes(plistlib.dumps(info))
     resources = app / "Contents/Resources"
     resources.mkdir(exist_ok=True)
     shutil.copytree(ROOT / "native/web", resources / "web")
     web_vendor = resources / "web/vendor"
     web_vendor.mkdir()
     build_syntax(web_vendor)
+    copy_squid(resources / "web")
     licenses = resources / "licenses"
     licenses.mkdir()
     for package, source, target in (("xterm", "lib/xterm.js", "xterm.js"), ("xterm", "css/xterm.css", "xterm.css"), ("addon-fit", "lib/addon-fit.js", "addon-fit.js")):
@@ -123,15 +159,17 @@ def main():
     shutil.copy2(ROOT / "LICENSE", licenses / "Tether-LICENSE")
     shutil.copy2(ROOT / "vendor/oh-my-zsh/LICENSE.txt", licenses / "OhMyZsh-LICENSE.txt")
     shutil.copy2(ROOT / "vendor/oh-my-zsh/manifest.json", licenses / "OhMyZsh-manifest.json")
-    shutil.copy2(ROOT / "desktop/src-tauri/icons/icon.icns", resources / "tether.icns")
+    iconset = build / "tether.iconset"
+    iconset.mkdir(exist_ok=True)
+    for size in (16, 32, 128, 256, 512):
+        for scale in (1, 2):
+            pixels = str(size * scale)
+            name = f"icon_{size}x{size}{'@2x' if scale == 2 else ''}.png"
+            run("/usr/bin/sips", "-z", pixels, pixels,
+                ROOT / "emote_assets/Tether_Sea_Mascot_Assets/squid.png", "--out", iconset / name)
+    run("/usr/bin/iconutil", "-c", "icns", iconset, "-o", resources / "tether.icns")
     (licenses / "NOTICE.txt").write_text("Tether native terminal 0.4.1\nPython agent engine 0.3.1\nbtop 1.4.7, Apache-2.0, https://github.com/aristocratos/btop\nxterm 6.0.0 / fit 0.11.0, MIT, https://github.com/xtermjs/xterm.js\nFira Code 6.2 patched by Nerd Fonts 3.4.0, OFL-1.1 and accompanying glyph licenses.\nTether Mono is a CSS alias, not a modified font.\nSee accompanying license files and btop source URL for the corresponding source.\n")
-    identity = os.environ.get("APPLE_SIGNING_IDENTITY") or "-"
-    sign_options = ["--force", "--sign", identity]
-    if identity != "-":
-        sign_options += ["--options", "runtime", "--timestamp"]
-    for binary in (resources / "bin/tether", resources / "bin/btop", app):
-        run("/usr/bin/codesign", *sign_options, binary)
-    run("/usr/bin/codesign", "--verify", "--deep", "--strict", app)
+    sign_local_app(app, identity, development=args.development)
     run(resources / "bin/btop", "--version")
     (ROOT / "build/native/package.json").write_text(json.dumps({"app":str(app),"btop_sha256":BTOP_SHA,"assets":ASSETS,"platform":platform.platform(),"engine_sha256":hashlib.sha256(engine.read_bytes()).hexdigest()},indent=2))
     print(f"Built {app}\nOpen in Finder or run: open '{app}'")

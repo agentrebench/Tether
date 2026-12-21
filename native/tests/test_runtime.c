@@ -168,6 +168,20 @@ static void test_pipe_input(void) {
     tt_runtime_destroy(result.runtime);
 }
 
+static void test_crashed_worker_group(void) {
+    capture result = begin();
+    /* The grandchild holds the output pipe open. Only cleanup of the
+     * worker's process group allows EOF before the five-second deadline. */
+    const char *const argv[] = {"/bin/sh", "-c", "sleep 15 & echo STARTED; kill -KILL $$", NULL};
+    tt_launch request = {.argv = argv, .own_group = true};
+    char error[256] = {0};
+    CHECK(tt_runtime_spawn(result.runtime, &request, error, sizeof(error)) != 0);
+    await_done(&result);
+    CHECK(strstr(result.bytes, "STARTED") != NULL);
+    CHECK(result.exits == 1 && result.exit_code == 128 + SIGKILL);
+    tt_runtime_destroy(result.runtime);
+}
+
 static void test_backpressure(void) {
     capture result = begin();
     result.acknowledge = false;
@@ -359,11 +373,12 @@ int main(int argc, char *argv[]) {
     test_shell();
     test_arguments_and_fds();
     test_pipe_input();
+    test_crashed_worker_group();
     test_backpressure();
     test_close_and_limits();
     test_forced_close();
     test_frozen_cleanup();
     test_environment_and_exec_failure();
-    printf("{\"suite\":\"native_runtime\",\"tests\":9,\"checks\":%u,\"passed\":true}\n", checks);
+    printf("{\"suite\":\"native_runtime\",\"tests\":10,\"checks\":%u,\"passed\":true}\n", checks);
     return 0;
 }

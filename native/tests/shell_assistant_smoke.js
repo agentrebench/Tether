@@ -1,0 +1,132 @@
+'use strict';
+// A real zsh PTY, native directory checks and the resident engine. Only the
+// model and microphone are fixtures. No user windows, folders or speech.
+const nativeVoice = createVoice, voiceEvents = [];
+createVoice = (get,post,focused,notify) => nativeVoice(get,msg=>voiceEvents.push(msg),focused,notify);
+window.tetherUISmoke = async first => {
+  const checks = [], sleep = ms=>new Promise(r=>setTimeout(r,ms));
+  const check = (ok,label)=>{if(!ok) throw Error(label); checks.push(label);};
+  const until = async (fn,label) => {
+    const t=Date.now();
+    while(!fn()) { if (Date.now()-t>7000) throw Error(label); await sleep(35); }
+    checks.push(label);
+  };
+  const type = (text, item=first)=>send({type:'input',id:item.id,data:text});
+  const output=()=>$('thread').lastElementChild?.querySelector('.chat-output')?.textContent || '';
+  const state=()=>document.body.dataset.chatState;
+  const question=async (prompt,expect)=>{
+    const last=$('thread').lastElementChild;
+    assistant.show();
+    $('ask').value=prompt;
+    $('ask').dispatchEvent(new Event('input'));
+    $('chat-send').click();
+    await until(()=>['ready','agent'].includes(state()) && last!==$('thread').lastElementChild && output().includes(expect),prompt+' → '+expect);
+  };
+  const speech=(state,text)=>window.tetherReceive({type:'voice',token:voiceEvents.at(-1).token,state,text});
+  const snap=async name=>{await sleep(180); await request('snapshot',{name});};
+  try {
+    await until(()=>first.shell.editing() && state()==='ready','native prompt ready');
+    const root=first.cwd, src=root+'/src', original=first.id;
+    type('printf "SHELL_%s\\n" 7208\r');
+    await until(()=>first.shell.recent().includes('SHELL_7208') && first.shell.editing(),'completed command output available');
+    type('Inspect context project');
+    await sleep(100);
+    $('chat-send').click();
+    await until(()=>output().includes('shell received') && state()==='ready','arrow sends zsh input and completed output to Tether');
+    check(output().includes('project | chat') && output().includes('README received') && !output().includes('outside'),'read-only overview without symlink or tool access');
+    check(!assistant.active() && first.element.contains(document.activeElement),'the shell keeps keyboard focus after a direct request');
+    type('Inspect context via keyboard');
+    await sleep(100);
+    first.element.querySelector('.xterm-helper-textarea').dispatchEvent(new KeyboardEvent('keydown',
+      {metaKey:true,key:'Enter',code:'Enter',bubbles:true,cancelable:true}));
+    await until(()=>state()==='ready' && $('thread').lastElementChild.querySelector('.chat-user')?.textContent==='Inspect context via keyboard','⌘Return sends zsh line as a request');
+    await snap('terminal');
+    $('with-output').click();
+    await question('Inspect context with output off','project | chat');
+    check(!output().includes('shell received'),'last output toggle excludes the command');
+    $('with-output').click();
+    $('folder').click();
+    await until(()=>first.cwd===src && boot.cwd===src && !$('thread').childElementCount,'Browse changes live cwd in the same session');
+    check(first.id===original && panes.size===1,'Browse did not spawn or replace the shell');
+    check(first.tab.label.textContent==='src' && $('cwd').textContent===src,'folder name in the tab and path in the footer');
+    await question('Inspect context folder after browse','src | chat');
+    check(output().includes('main.py') && !output().includes('README.md') && !output().includes('shell received'),'actual new folder without old context');
+    await question('Remember that our mascot is Cuttlefish','Saved to this project');
+    await question('Inspect context with notes','memory received');
+    $('memory').click();
+    await question('Inspect context privately','src | chat');
+    check(!output().includes('memory received'),'private chat excludes notes');
+    $('memory').click();
+    $('agent-mode').click();
+    await until(()=>state()==='agent','tools enabled in the same session');
+    assistant.hide();
+    $('voice').click();
+    speech('listening'); speech('partial','Inspect'); speech('done','Inspect context by voice');
+    check(assistant.active() && $('ask').value==='Inspect context by voice','Agent voice fills the inline prompt');
+    $('chat-send').click();
+    await until(()=>output().includes('src | tools') && output().includes('memory received') && state()==='agent','voice uses same working folder, tools and notes');
+    await snap('light');
+    $('files').click();
+    await until(()=>$('file-tree').textContent.includes('main.py'),'Files shows active workspace');
+    $('files-menu').click(); $('files-follow').click();
+    assistant.hide();
+    type('cd ..\r');
+    await until(()=>first.cwd===root && first.shell.editing(),'cd changes live shell directory');
+    check(boot.cwd===src,'file tree can stay pinned');
+    check(first.tab.label.textContent==='project' && $('cwd').textContent===root,'tab and footer follow cd independently of Files');
+    await question('Inspect context directory after cd','project | tools');
+    check(!output().includes('memory received') && output().includes('README.md'),'agent follows shell even with pinned Explorer');
+    $('files-menu').click(); $('files-follow').click(); $('files').click();
+    const second=await openPane('shell','tab');
+    await until(()=>second.shell.editing(),'second zsh ready');
+    check(!$('thread').childElementCount,'new pane has independent conversation');
+    await question('Inspect context in second tab','project | tools');
+    selectTab(first.tab);
+    await until(()=>activePane===first && $('thread').textContent.includes('directory after cd'),'return to first shell restores conversation');
+    type('cd src\r');
+    await until(()=>first.cwd===src && first.shell.editing(),'return to project');
+    await question('Inspect context again','memory received');
+    assistant.show();
+    $('ask').value='Write code';
+    $('ask').dispatchEvent(new Event('input'));
+    $('chat-send').click();
+    await until(()=>state()==='waiting','write waits for approval');
+    type('cd ..\r');
+    await until(()=>first.cwd===root && first.shell.editing(),'cd while approval pending');
+    check($('chat-location').textContent===src && $('chat-location').dataset.pinned==='true' &&
+      $('chat-review').querySelector('.review-path')?.textContent===src,'pending write shows pinned original directory');
+    await snap('explorer');
+    $('chat-review').querySelector('.primary').click();
+    await until(()=>state()==='agent','approved original write finished');
+    await question('Inspect context parent','project | tools');
+    check(!output().includes('allow.py'),'old task did not write to the newly focused directory');
+    type('cd src\r');
+    await until(()=>first.cwd===src && first.shell.editing(),'back to destination');
+    await question('Inspect context destination','allow.py');
+    check($('thread').querySelector('.chat-action')?.textContent === 'Wroteallow.py','receipt follows the actual edit directory');
+    $('ask').value='Check status';
+    $('ask').dispatchEvent(new Event('input'));
+    $('chat-send').click();
+    await until(()=>state()==='agent' && $('thread').lastElementChild.querySelector('.chat-action')?.textContent==='Exit 0test -f allow.py','safe inspection runs automatically and shows verified exit code');
+    const worker=assistant.target.id;
+    await request('assistantInput',{id:worker,payload:{type:'shutdown'}});
+    await until(()=>state()==='ready' && assistant.target.id && assistant.target.id!==worker,'new resident worker');
+    await question('Inspect context restarted','memory received');
+    check(output().includes('src | chat') && output().includes('allow.py'),'restart remembers project without enabling tools');
+    await snap('themes');
+    assistant.hide();
+    type('cd ..\r');
+    await until(()=>first.cwd===root && first.shell.editing(),'return to project prompt');
+    type('sleep 3\r');
+    await until(()=>!first.shell.editing(),'foreground program running');
+    $('folder').click();
+    await until(()=>activePane!==first && activePane.cwd===src && activePane.shell?.editing(),'Browse opens a new shell while the program runs');
+    check(first.cwd===root && !first.closed,'original terminal stays open in its own folder');
+    await question('Inspect context after fallback','src | chat');
+    check(output().includes('memory received'),'new shell picked up the same project memory');
+    send({type:'smoke',result:{ok:true,checks}});
+  }catch(error){
+    send({type:'smoke',result:{ok:false,checks,error:error.message,stack:error.stack,state:state(),cwd:first.cwd,
+      notice:$('notice').textContent,output:output().slice(0,500),recent:first.shell.recent().slice(0,300)}});
+  }
+};

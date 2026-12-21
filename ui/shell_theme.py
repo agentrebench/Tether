@@ -80,9 +80,9 @@ class ShellTheme:
         self.theme_file = str(Path(theme_file).expanduser().resolve()) if theme_file else ""
         self._directory = None
 
-    def environment(self, environment: dict[str, str]) -> dict[str, str]:
+    def environment(self, environment: dict[str, str], *, zsh_integration: str = "") -> dict[str, str]:
         env = dict(environment)
-        if self.theme == "inherit":
+        if self.theme == "inherit" and not zsh_integration:
             return env
         if self._directory is not None:
             raise RuntimeError("Shell theme already started")
@@ -111,7 +111,9 @@ class ShellTheme:
                     'export ZDOTDIR="$TETHER_ZSH_BOOTSTRAP"\n'
                 )
             (root / name).write_text(source)
-        if self.theme.startswith("omz:"):
+        if self.theme == "inherit":
+            source = ""
+        elif self.theme.startswith("omz:"):
             choice = find_theme(self.theme)
             env["TETHER_ZSH_THEME_FILE"] = str(choice.path)
             env["TETHER_OMZ_ROOT"] = str(choice.framework)
@@ -170,7 +172,7 @@ unset _tether_old_precmd _tether_old_hooks TETHER_ZSH_THEME_FILE TETHER_OMZ_ROOT
             source = 'source "$TETHER_ZSH_THEME_FILE"\nunset TETHER_ZSH_THEME_FILE\n'
         else:
             source = prompt_source(self.theme, self.font)
-        (root / "theme.zsh").write_text(source)
+        (root / "theme.zsh").write_text(source + "\n" + zsh_integration)
         return env
 
     def close(self):

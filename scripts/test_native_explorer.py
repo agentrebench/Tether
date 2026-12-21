@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Run the native explorer in a temporary macOS app with isolated fixture files.
 
-Requires a compiled native app and `npm ci` in desktop/. Opens a test window;
-never installs/replaces Tether, reads user shell configuration, or calls a model.
+Requires a compiled native app and `npm ci` in desktop/. Uses a transparent
+background window and never installs or replaces Tether, reads the user's
+shell configuration, or calls a model.
 """
-from build_native_web import build_syntax
+from build_native_web import build_syntax, copy_squid
 
 import argparse
 import json
@@ -26,6 +27,7 @@ def main():
     parser.add_argument('--small', action='store_true', help='Use the minimum 680 by 440 window')
     parser.add_argument('--themes', action='store_true', help='Check the bundled theme picker and real preview shells')
     parser.add_argument('--agent-ui', action='store_true', help='Check the agent picker and a model-free conversation fixture')
+    parser.add_argument('--assistant', action='store_true', help='Test built-in chat and Agent mode with an isolated Unix socket fixture')
     parser.add_argument('--startup', action='store_true', help='Measure native pane creation and readiness using isolated shell configuration')
     parser.add_argument('--panes', action='store_true', help='Check Terminal, Agent and Monitor in one resizable session; requires packaged btop')
     parser.add_argument('--resize', action='store_true', help='Exercise divider dragging through native Cocoa mouse input')
@@ -58,11 +60,14 @@ def main():
         if not args.packaged:
             vendor.mkdir(exist_ok=True)
             build_syntax(vendor)
+            copy_squid(web)
             for package, source, target in (('xterm', 'lib/xterm.js', 'xterm.js'),
                                              ('xterm', 'css/xterm.css', 'xterm.css'),
                                              ('addon-fit', 'lib/addon-fit.js', 'addon-fit.js')):
                 shutil.copy2(ROOT / f'desktop/node_modules/@xterm/{package}/{source}', vendor / target)
         smoke = args.script if args.script else 'windows_smoke.js' if args.windows else 'conversation_smoke.js' if args.conversation else 'pane_controls_smoke.js' if args.pane_controls else 'resize_smoke.js' if args.resize else 'panes_smoke.js' if args.panes else 'startup_smoke.js' if args.startup else 'agent_ui_smoke.js' if args.agent_ui else 'workbench_smoke.js' if args.workbench else 'theme_smoke.js' if args.themes else 'explorer_smoke.js'
+        if args.assistant and not args.script:
+            smoke = 'assistant_smoke.js'
         shutil.copy2(ROOT / 'native/tests' / smoke, web / 'explorer_smoke.js')
         if args.conversation:
             replay = json.loads((ROOT / 'native/tests/fixtures/cli_conversations.json').read_text())
@@ -127,6 +132,20 @@ def main():
                    TETHER_CONFIG_DIR=str(config), TETHER_APP_SMOKE_REPORT=str(report),
                    TETHER_APP_SMOKE_SMALL='1' if args.small else '', PYTHONPATH=str(ROOT.parent),
                    ASAN_OPTIONS='detect_leaks=0')
+        if args.assistant:
+            model = temp / 'Qwen4-35B-fixture.gguf'
+            model.touch()
+            llama = temp / 'runtime/build/bin/llama-server'
+            llama.parent.mkdir(parents=True)
+            fixture = ROOT / 'native/tests/fixtures/assistant_server.py'
+            llama.write_text(f'#!/bin/sh\nexec {shlex.quote(sys.executable)} {shlex.quote(str(fixture))} "$@" 2>{shlex.quote(str(args.output/"fixture.log"))}\n')
+            llama.chmod(0o755)
+            env.update(TETHER_APP_SMOKE_ASSISTANT='1', TETHER_LLAMA_CPP_DIR=str(temp / 'runtime'),
+                       TETHER_TMUX_SOCKET=str(temp / 't.sock'))
+            env.pop("TMUX", None)
+            (config / 'config.json').write_text(json.dumps({
+                'terminal_shell':'zsh', 'provider':'codex', 'api_model':'unchanged', 'model_path':str(model),
+            }))
         if args.agent_ui or args.pane_controls:
             # The tool runner uses NO_COLOR=1; exercise the normal GUI palette.
             env.pop('NO_COLOR', None)
@@ -150,11 +169,27 @@ def main():
                 'codebase_model_enabled': False, 'self_learning': False,
             }))
         with (args.output / 'process.log').open('w') as log:
-            subprocess.run([str(app / 'Contents/MacOS/Tether')], env=env, stdout=log, stderr=log,
+            command = [str(app / 'Contents/MacOS/Tether')]
+            subprocess.run(command, env=env, stdout=log, stderr=log,
                            timeout=150 if args.startup else 60, check=True)
         for path in project.glob('report.json*'):
             shutil.copy2(path, args.output / path.name)
         result = json.loads(report.read_text())
+        if args.assistant and result.get('ok') and args.script == 'controls_assistant_smoke.js':
+            if ((project / 'allow.py').read_text() != 'print("Hi, Tether!")\n'
+                    or not (project / 'reports').is_dir()
+                    or (project / 'local.txt').read_text().strip() != str(project.resolve())
+                    or (project / 'never.py').exists()
+                    or json.loads((config / 'config.json').read_text())['provider'] != 'codex'):
+                result.update(ok=False, error='Permission changes did not match actual project files or provider.')
+            (args.output / 'report.json').write_text(json.dumps(result, indent=2))
+        if args.assistant and result.get('ok') and not args.script:
+            written = project / 'allow.py'
+            if (not written.is_file() or written.read_text() != 'print("Hello, Tether!")\n'
+                    or (project / 'never.py').exists() or (config / 'scratch/allow.py').exists()
+                    or json.loads((config / 'config.json').read_text())['provider'] != 'codex'):
+                result.update(ok=False, error='Agent approval, workspace, or provider isolation failed.')
+            (args.output / 'report.json').write_text(json.dumps(result, indent=2))
         if args.agent_ui or args.pane_controls:
             calls = invocations.read_text().splitlines() if invocations.exists() else []
             result['codexInvocations'] = calls

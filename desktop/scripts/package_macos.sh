@@ -117,9 +117,9 @@ if [[ "$TARGET" == native ]]; then
     PYTHON_BIN="${TETHER_BUILD_PYTHON:-$REPO_ROOT/.venv/bin/python}"
     if [[ -z "${TETHER_BUILD_PYTHON:-}" && ! -x "$PYTHON_BIN" ]]; then PYTHON_BIN=python3; fi
     if [[ "$FETCH" == 1 ]]; then
-        "$PYTHON_BIN" "$REPO_ROOT/scripts/build_macos_app.py" --fetch
+        "$PYTHON_BIN" "$REPO_ROOT/scripts/build_macos_app.py" --distribution --fetch
     else
-        "$PYTHON_BIN" "$REPO_ROOT/scripts/build_macos_app.py"
+        "$PYTHON_BIN" "$REPO_ROOT/scripts/build_macos_app.py" --distribution
     fi
 else
     SOURCE_APP="$DESKTOP_DIR/src-tauri/target/release/bundle/macos/Tether.app"
@@ -151,9 +151,12 @@ if [[ -n "$IDENTITY" ]]; then
             --entitlements "$ENTITLEMENTS" --sign "$IDENTITY" "$nested"
     done < <(find "$SOURCE_APP/Contents" -type f -perm -u+x \
                 ! -path "$SOURCE_APP/Contents/MacOS/*" -print0 2>/dev/null)
+    if [[ "$TARGET" == native ]]; then ENTITLEMENTS="$REPO_ROOT/native/macos/entitlements.plist"; fi
     codesign --force --options runtime --timestamp \
         --entitlements "$ENTITLEMENTS" --sign "$IDENTITY" "$SOURCE_APP"
-else
+elif [[ "$TARGET" == legacy ]]; then
+    # The native builder already signed its app and nested binaries. A
+    # second ad-hoc deep signature strips its audio-input entitlement.
     codesign --force --deep --sign - "$SOURCE_APP"
 fi
 codesign --verify --deep --strict --verbose=2 "$SOURCE_APP"

@@ -24,6 +24,7 @@ typedef struct {
     unsigned rows;
     bool pty;
     bool defer_tty;         /* PyInstaller Python child claims the tty. */
+    bool own_group;         /* Stop remaining helpers if this worker exits. */
 } tt_launch;
 
 typedef void (*tt_output_fn)(void *context, tt_session_id session,

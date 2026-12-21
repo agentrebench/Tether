@@ -1,3 +1,5 @@
+<img src="emote_assets/Tether_Sea_Mascot_Assets/squid.png" width="84" alt="Tether giant squid">
+
 Tether
 ========
 
@@ -113,23 +115,66 @@ Provider menus and a desktop shell make Tether accessible. The compounding,
 model-independent project knowledge is the part that is hard to copy.
 
 
-macOS terminal application
---------------------------
+macOS app
+---------
 
 **[Download Tether 0.4.0 for macOS](https://github.com/agentrebench/Tether/releases/download/v0.4.0/Tether-0.4.0.dmg)**
 — Apple Silicon, macOS 26+. Signed with Developer ID and notarized by Apple.
 [Release notes and SHA-256 checksum](https://github.com/agentrebench/Tether/releases/tag/v0.4.0).
 
-Tether now has a standalone macOS terminal app under `native/`. It opens a
-normal login shell, with resizable Terminal, Agent, and Monitor panes in one
-session, clickable zsh-theme settings,
+The current source build under `native/` opens a real terminal. Type a
+command and press **Return** to run it. At a zsh prompt, type a question and
+use the **↑** button or **⌘Return** to send that line to Tether without
+running it. **⌘1**, **Chat** or the squid opens an inline Tether prompt in
+the same session. **Esc** returns to the terminal. The built-in assistant
+uses the configured local GGUF, such as Qwen4 35B, and leaves your terminal
+provider selection alone.
+
+Use **Browse** or `cd` to change projects. Tether checks the active shell's
+directory for each request, including voice input. It can explain a folder
+from a sample of filenames, a relevant README excerpt and the last completed
+zsh command. Click **Last output** to exclude the command and its output.
+Turn on **Agent mode** and choose permissions beside the switch. **Ask**
+reads ordinary files and runs safe inspections, then pauses before edits.
+**Full access** also creates files, edits code and runs supported local checks
+in the current folder. Both modes ask before destructive or sensitive actions.
+Changing folders or panes returns to Ask.
+See [the Mac guide](docs/native-macos-app.md) for scope and other shells.
+
+With **Memory on**, Tether recalls project notes and recent work across
+launches. Say “Remember that we use pnpm” or enter `/remember we use pnpm`.
+Use `/memory` to review notes. **Memory off** opens a separate conversation.
+
+Close the main window to leave Tether running. Use the squid in the menu bar
+to reopen it, stop a task, pause the assistant or opt into **Open at Login**.
+**⌘Q** ends the session. The microphone only starts when you request dictation.
+
+**Terminal** opens a normal login shell, with resizable terminal, agent, and
+monitor panes in one session, clickable zsh-theme settings,
 live theme previews, a bundled Nerd Font, and btop included. A VS Code-style
 Explorer shows expandable folders beside a read-only, syntax-highlighted file preview
-and the live terminal. Drag dividers to resize the sidebar, preview, and nested
-terminal splits. Settings includes whole-app Dark, Light, Gruvbox, Dracula, and
+and the live terminal. Drag the grip above Tether to resize the prompt, reply
+or approval. Double-click to reset it. Replies support formatted lists, tables
+and highlighted code with **Copy code**. **Settings → Appearance → Color theme**
+includes Tether Dark and Tether Light, VS Code, Gruvbox, Dracula, and
 Solarized palettes, independent of shell prompt themes. File browsing starts
-closed; **Files** or **⌘B** opens it and closes the browser and preview again. Agents are optional;
-an interactive light appears while they think. **⌘,** opens Settings.
+closed. **Files** or **⌘B** toggles the browser and preview.
+The squid shows when a Tether agent is thinking, working, waiting for
+input, or finished replying. **⌘,** opens Settings.
+
+**Voice** (⌥⌘V) types into the current shell, Claude Code, Codex or Tether
+chat. Allow Microphone and Speech Recognition on first use. Start talking
+when the level meter appears. Words appear at the cursor as you speak.
+Pause or tap Voice again to finish. Esc cancels. Edit the line in place
+and press Enter when ready to submit. Recognition runs on this Mac and
+requires a supported on-device language. A remote agent receives submitted
+text as usual.
+
+Choose **Agents** in the left sidebar to open the optional provider picker
+in a terminal pane. The underline marks the active
+session tab. **Files**, **Terminal**, **Monitor** and **Settings** stay
+available in the sidebar.
+
 Right-click any pane or use its **···** menu to rename it or move it left, right, up, or down.
 **＋** beside the tabs or **⌘T** opens a new tab. A tab running Claude Code or Codex is labelled
 with that agent and its session title, so sessions are told apart without clicking through them.
@@ -558,6 +603,13 @@ tether models add-dir /Volumes/External/ggufs    # remember across runs
 tether models remove-dir /Volumes/External/ggufs # undo
 tether start --gguf-dir /tmp/some-folder         # one-shot, no config write
 ```
+
+For a split model such as [Qwen4-35B-A3B GGUF](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF),
+keep all numbered shards of one quantization together in one directory.
+The picker lists the set once all shards are present. Use a Qwen4-compatible
+llama.cpp build. The server binds to the configured host (default
+`127.0.0.1`). Allow memory for the operating system and context cache in
+addition to the total file size.
 
 **3. Make sure you're in local mode** (only if you came from a remote setup):
 

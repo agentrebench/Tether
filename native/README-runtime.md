@@ -19,6 +19,13 @@ already supplies the owner thread and timer. All API calls belong to that thread
    For bounded configuration jobs, `pty=false` uses separate stdin/output pipes;
    stderr and stdout are combined. The host must validate configuration framing
    and treat errors/malformed output as failure.
+   The resident assistant uses a long-lived pipe and sets `own_group=true`.
+   On reaping this worker the runtime terminates any remaining members of its
+   private process group, including an orphaned model server. This flag is off
+   for PTYs and short jobs. All windows share that worker. The AppKit host
+   measures the active shell directory and binds each request to a live
+   pane. See [the terminal protocol](../docs/native-python-protocol.md)
+   for directory checks, the optional zsh editor link and project memory.
 4. Pump on the existing UI timer. One pump reads at most 64 KiB total; each
    session stops reading at 256 KiB of unacknowledged data. Acknowledge only
    after the terminal renderer consumes the output. Without an output callback,
@@ -72,9 +79,9 @@ warnings (`-Wall -Wextra -Werror -Wpedantic`). ASan and UBSan are optional toget
 Ninja is suitable when installed; the tested local environment used the CMake
 Unix Makefiles generator because Ninja was not installed.
 
-Nine test scenarios execute real children: zsh command I/O and resize, Ctrl+C,
+Ten test scenarios execute real children. They cover zsh command I/O and resize, Ctrl+C,
 literal arguments and paths with spaces, inherited descriptor closure, pipe
-input, output credit/backpressure, input/session caps, close-before-ready and
+input, cleanup of a crashed worker's group, output credit/backpressure, input/session caps, close-before-ready and
 duplicate close, forced kill/reaping, frozen-loader cleanup, exact environment
 passing, and setup/exec failures. No provider, network access, or credentials
 are used. This validates behavior; it is not a migration speedup benchmark.

@@ -14,17 +14,27 @@ window.tetherUISmoke=async first=>{
     palette('dark');
     agent=await openPane('agent');
     maximizePane(agent,true);
-    await until(()=>screen(agent).includes('Select your agent'),'original provider picker opens');
-    check(screen(agent).includes('TETHER'),'original logo restored');
-    if (agent.term.rows >= 20) check(screen(agent).includes('Who are we building'),'original greeting retained when space allows');
-    const orb=()=>lines(agent).map((line,row)=>[row,line.indexOf('●')]).find(x=>x[1]>=0)?.join(':');
-    const initial=orb();check(!!initial,'original glowing ball visible');
-    await until(()=>orb()&&orb()!==initial,'original ball animates');
+    const provider = index => agent.element.querySelectorAll('.provider')[index];
+    const selected = index => provider(index)?.getAttribute('aria-current') === 'true';
+    await until(()=>screen(agent).includes('Select your agent')&&selected(1),'native picker tracks the PTY default');
+    check(provider(1).textContent.includes('Codex')&&provider(1).textContent.includes('gpt-6-astra'),'provider and model shown');
+    check(provider(6).textContent.includes('Local'),'local choice offered');
+    check(agent.element.querySelector('.picker-header img').naturalWidth,'squid in chooser');
     await request('snapshot',{name:'terminal'});
-    // Fixture configuration selects Codex; Enter takes the real native launch path.
-    await input('\r');
+    await input('\x1b[B');
+    await until(()=>selected(2),'arrows move selection');
+    await input('\x1b[A');
+    await until(()=>selected(1),'keyboard selection returns to Codex');
+    agent.element.querySelector('.picker-settings').click();
+    await until(()=>!provider(1)&&agent.term.buffer.active.type==='alternate','shell settings reachable');
+    await input('\x1b');
+    await until(()=>selected(1),'closing settings restores the chooser');
+    await input('\x1b[B');
+    await until(()=>selected(2),'different row highlighted before pointer selection');
+    provider(1).click();
     await until(()=>screen(agent).includes('Ask Tether to build'),'Codex selection opens compact conversation');
-    check(screen(agent).includes('tether / Codex'),'selected provider in session heading');
+    check(screen(agent).includes('tether / Codex') && agent.tab.label.textContent === 'Codex','pointer selection launches and labels correct provider');
+    check(!provider(1)&&!agent.element.querySelector('.picking'),'chooser withdrawn for chat');
     check(!screen(agent).includes('██')&&!screen(agent).includes('using Codex CLI provider'),'oversized banner and duplicate startup text removed');
     const geometry=()=>{
       const text=lines(agent),prompt=text.findIndex(x=>x.includes('›'));
@@ -53,6 +63,6 @@ window.tetherUISmoke=async first=>{
     await submit('/quit');
     await until(()=>!panes.has(agent.id),'quit exits agent cleanly');
     check(panes.has(first.id),'original shell remains running');
-    send({type:'smoke',result:{ok:true,checks,modelRequests:0,route:'native agent -> original picker -> Codex -> compact REPL; isolated authentication fixture',initialGeometry,viewport:{width:innerWidth,height:innerHeight}}});
+    send({type:'smoke',result:{ok:true,checks,modelRequests:0,route:'native agent -> provider chooser -> Codex -> compact REPL; isolated authentication fixture',initialGeometry,viewport:{width:innerWidth,height:innerHeight}}});
   }catch(error){send({type:'smoke',result:{ok:false,checks,error:error.message,screen:agent?screen(agent):'',stack:error.stack}});}
 };

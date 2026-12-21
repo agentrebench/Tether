@@ -40,7 +40,7 @@ from .core.config import (
 )
 from .core.models import StreamEvent
 from .core.permissions import APPROVAL_DENIED_SIGNAL, PermissionContext
-from .engine.query_engine import QueryEngine
+from .engine.query_engine import QueryEngine, TurnResult
 from .engine.turn_controller import mark_interactive
 from .tools.agent_tool import AgentTool
 from .tools.ask_user import AskUserTool
@@ -510,6 +510,7 @@ class AppBridgeServer:
         *,
         input_stream: TextIO | None = None,
         output_stream: TextIO | None = None,
+        config: TetherConfig | None = None,
     ):
         self.project = project
         self.input_stream = input_stream or sys.stdin
@@ -519,7 +520,7 @@ class AppBridgeServer:
             # swallowed when a worker temporarily redirects that global.
             output_stream = os.fdopen(os.dup(sys.stdout.fileno()), "w", buffering=1)
         self.writer = ProtocolWriter(output_stream)
-        self.config = TetherConfig.load()
+        self.config = config if config is not None else TetherConfig.load()
         self.permissions = PermissionContext.from_config(self.config)
         self._busy = False
         self._state_lock = threading.Lock()
@@ -952,6 +953,11 @@ class AppBridgeServer:
         )
         worker.start()
 
+    def _submit_prompt(self, prompt: str, cancel: threading.Event, images: list[str]) -> TurnResult:
+        if images:
+            return self.engine.submit(prompt, cancel_event=cancel, images=images)
+        return self.engine.submit(prompt, cancel_event=cancel)
+
     def _submit_worker(
         self, turn_id: str, prompt: str, cancel_event: threading.Event,
         images: list[str] | None = None,
@@ -967,10 +973,7 @@ class AppBridgeServer:
                 stop_reason = "failed"
                 try:
                     with contextlib.redirect_stdout(captured):
-                        result = (
-                            self.engine.submit(prompt, cancel_event=cancel_event, images=images)
-                            if images else self.engine.submit(prompt, cancel_event=cancel_event)
-                        )
+                        result = self._submit_prompt(prompt, cancel_event, images)
                     stop_reason = result.stop_reason
                     self.writer.send({
                         "type": "turn_completed",

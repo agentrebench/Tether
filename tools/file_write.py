@@ -37,6 +37,9 @@ class FileWriteTool(BaseTool):
         }
 
     def execute(self, arguments: dict) -> ToolResult:
+        return self._write(arguments, create_only=False)
+
+    def _write(self, arguments: dict, *, create_only: bool) -> ToolResult:
         file_path = arguments.get("file_path", "")
         content = arguments.get("content", "")
 
@@ -49,13 +52,17 @@ class FileWriteTool(BaseTool):
             )
         try:
             previous = None
-            if path.is_file():
+            if not create_only and path.is_file():
                 try:
                     previous = path.read_text(encoding="utf-8")
                 except (OSError, UnicodeDecodeError):
                     previous = None
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(content)
+            if create_only:
+                with path.open("x", encoding="utf-8") as destination:
+                    destination.write(content)
+            else:
+                path.write_text(content)
             metadata = {
                 "path": str(path), "bytes": len(content),
                 "operation": "overwrite" if previous is not None else "create",

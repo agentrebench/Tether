@@ -7,6 +7,11 @@ import sys
 import threading
 
 
+def native_display_enabled() -> bool:
+    """The native Agent pane opts in. Ordinary terminals and pipes stay unchanged."""
+    return os.environ.get("TETHER_NATIVE_ACTIVITY") == "1" and sys.stdout.isatty()
+
+
 class NativeActivity:
     """Emit bounded OSC messages only when the native host explicitly opts in.
 
@@ -16,7 +21,7 @@ class NativeActivity:
 
     def __init__(self, *, enabled=None, write=None):
         if enabled is None:
-            enabled = os.environ.get("TETHER_NATIVE_ACTIVITY") == "1" and sys.stdout.isatty()
+            enabled = native_display_enabled()
         self.enabled = bool(enabled)
         self._write = write or (lambda data: os.write(1, data))
         self._lock = threading.RLock()
@@ -91,9 +96,9 @@ class NativeActivity:
                 self._waiting = max(0, self._waiting - 1)
                 self._emit()
 
-    def idle(self):
+    def idle(self, *, completed=False):
         with self._lock:
+            self._phase = "success" if completed and self._active else "idle"
             self._active = False
-            self._phase = "idle"
             self._agents.clear()
             self._emit()
