@@ -118,14 +118,14 @@ model-independent project knowledge is the part that is hard to copy.
 macOS app
 ---------
 
-**[Tether 0.4.2 RC 1 for Mac](https://github.com/agentrebench/Tether/releases/tag/macos-v0.4.2-rc.1)**
-includes the resident agent, Voice and Tether Light. This Apple silicon
-prerelease requires macOS 26 or later. It uses an ad hoc signature and
-has no Apple notarization. The [stable 0.4.1 release](https://github.com/agentrebench/Tether/releases/tag/v0.4.1)
-is Developer ID signed and notarized.
+**[Download Tether 0.4.2 RC 1 for Mac](https://github.com/agentrebench/Tether/releases/download/macos-v0.4.2-rc.1/Tether-0.4.2-macos-arm64.zip)**
+for Apple silicon and macOS 26 or later. The app is signed with Developer ID
+and notarized by Apple. It includes the resident agent, Voice and Tether Light.
+See [release notes and checksums](https://github.com/agentrebench/Tether/releases/tag/macos-v0.4.2-rc.1)
+or [the stable 0.4.1 release](https://github.com/agentrebench/Tether/releases/tag/v0.4.1).
 
 Follow the [Mac installation guide](docs/native-macos-app.md#install-on-a-new-mac)
-to verify the disk image and put Tether in Applications. To add the local
+to verify the ZIP and put Tether in Applications. To add the local
 Qwen4 35B model, run this once in Terminal after installing the prerelease.
 
 ```sh

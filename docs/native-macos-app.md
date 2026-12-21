@@ -7,17 +7,17 @@ when the local model is unavailable.
 
 ## Install on a new Mac
 
-1. On an Apple silicon Mac running macOS 26 or later, download `Tether-0.4.2.dmg`
-   and `Tether-0.4.2.dmg.sha256` from the [Mac prerelease](https://github.com/agentrebench/Tether/releases/tag/macos-v0.4.2-rc.1).
-   In Terminal, run `cd ~/Downloads && shasum -a 256 -c Tether-0.4.2.dmg.sha256`.
+1. On an Apple silicon Mac running macOS 26 or later, download the
+   [Tether ZIP](https://github.com/agentrebench/Tether/releases/download/macos-v0.4.2-rc.1/Tether-0.4.2-macos-arm64.zip)
+   and its [SHA-256 checksum](https://github.com/agentrebench/Tether/releases/download/macos-v0.4.2-rc.1/Tether-0.4.2-macos-arm64.zip.sha256).
+   In Terminal, run `cd ~/Downloads && shasum -a 256 -c Tether-0.4.2-macos-arm64.zip.sha256`.
    Stop if the check fails.
-2. Open the disk image, drag **Tether** into **Applications**, then launch
-   it from Applications. This prerelease is ad hoc signed and has no Apple
-   notarization. If macOS cannot verify the developer, review
-   [Apple's instructions for opening a trusted app](https://support.apple.com/guide/mac-help/open-a-mac-app-from-an-unknown-developer-mh40616/mac).
-   Only use **System Settings → Privacy & Security → Open Anyway** if you
-   trust the download. The [stable 0.4.1 installer](https://github.com/agentrebench/Tether/releases/tag/v0.4.1)
-   is notarized.
+2. Double-click the ZIP, drag **Tether** into **Applications**, then
+   launch it from there. The app has a Developer ID signature and a stapled
+   Apple notarization ticket. If you downloaded the earlier ad hoc build
+   of RC 1, download the signed copy again. The [Mac prerelease](https://github.com/agentrebench/Tether/releases/tag/macos-v0.4.2-rc.1)
+   also offers a disk image with the same signed app. The disk image has
+   no separate signature.
 3. To add Qwen4, click **Copy setup command** in a fresh Tether window.
    Paste the following command into Terminal and press Return.
 
