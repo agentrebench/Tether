@@ -33,6 +33,12 @@ config/config.json
 
 # Nested repos / local builds
 llama.cpp/
+*.gguf
+*.gguf.part
+*.p12
+*.pfx
+*.mobileprovision
+*.provisionprofile
 
 # Local agent-tooling state
 .claude/

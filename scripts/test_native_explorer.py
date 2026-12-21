@@ -132,7 +132,9 @@ def main():
                    TETHER_CONFIG_DIR=str(config), TETHER_APP_SMOKE_REPORT=str(report),
                    TETHER_APP_SMOKE_SMALL='1' if args.small else '', PYTHONPATH=str(ROOT.parent),
                    ASAN_OPTIONS='detect_leaks=0')
-        if args.assistant:
+        if smoke == 'setup_smoke.js':
+            env['TETHER_APP_SMOKE_ASSISTANT'] = '1'
+        elif args.assistant:
             model = temp / 'Qwen4-35B-fixture.gguf'
             model.touch()
             llama = temp / 'runtime/build/bin/llama-server'

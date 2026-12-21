@@ -118,9 +118,22 @@ model-independent project knowledge is the part that is hard to copy.
 macOS app
 ---------
 
-**[Download Tether 0.4.0 for macOS](https://github.com/agentrebench/Tether/releases/download/v0.4.0/Tether-0.4.0.dmg)**
-— Apple Silicon, macOS 26+. Signed with Developer ID and notarized by Apple.
-[Release notes and SHA-256 checksum](https://github.com/agentrebench/Tether/releases/tag/v0.4.0).
+**[Tether 0.4.2 RC 1 for Mac](https://github.com/agentrebench/Tether/releases/tag/macos-v0.4.2-rc.1)**
+includes the resident agent, Voice and Tether Light. This Apple silicon
+prerelease requires macOS 26 or later. It uses an ad hoc signature and
+has no Apple notarization. The [stable 0.4.1 release](https://github.com/agentrebench/Tether/releases/tag/v0.4.1)
+is Developer ID signed and notarized.
+
+Follow the [Mac installation guide](docs/native-macos-app.md#install-on-a-new-mac)
+to verify the disk image and put Tether in Applications. To add the local
+Qwen4 35B model, run this once in Terminal after installing the prerelease.
+
+```sh
+/Applications/Tether.app/Contents/Resources/bin/tether setup --qwen4
+```
+
+The 24.5 GB download resumes if interrupted. It includes a matching
+llama.cpp runtime. Click **Retry** if Tether is open, then press **⌘1**.
 
 The current source build under `native/` opens a real terminal. Type a
 command and press **Return** to run it. At a zsh prompt, type a question and
@@ -578,7 +591,8 @@ tether start
 Using a local GGUF model
 ------------------------
 
-The offline / no-API-bill path. Needs a GGUF model on disk and `llama.cpp` built locally.
+For Qwen4 35B on Apple silicon, [the Mac setup command](docs/native-macos-app.md#install-on-a-new-mac)
+installs both the runtime and model. For other local models, follow the steps below.
 
 **1. First-time setup** — clone llama.cpp and build llama-server:
 
@@ -661,6 +675,7 @@ tether run            # alias of start
 tether serve          # run llama-server in the foreground
 tether stop           # stop the background llama-server
 tether setup          # clone llama.cpp + build llama-server (~/.tether/llama.cpp)
+tether setup --qwen4  # pinned runtime and Qwen4 35B on Apple silicon (24.5 GB)
 tether doctor         # what is installed: python, llama-server, provider (--json)
 tether config         # print current config (api_key is masked)
 

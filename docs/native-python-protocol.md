@@ -91,7 +91,10 @@ bound to a pane, directory path and identity, and the memory setting.
 Omitted access on a legacy submit drops the grant. A stale Full access
 request fails before starting inference. No grant enters the history cache
 or the state shared with other windows.
-Setup failures emit `unavailable`. A turn emits `turn_started`, optional
+Setup failures emit `unavailable`. An optional `setup: "qwen4"` indicates
+that no model is configured. The app offers to copy a fixed setup command
+on click. The protocol never supplies executable text for setup.
+A turn emits `turn_started`, optional
 `loading`, `turn_delta`, `automatic_action`, `approval_required` or `questions_required`, then
 `turn_completed` or `turn_failed`. The turn ID is echoed as a decimal string.
 Wait for `bridge_idle` before submitting again. Deltas carry answer text,

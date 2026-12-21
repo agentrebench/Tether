@@ -5,6 +5,51 @@ along the bottom. **Terminal** opens another shell. **Agents** opens the
 optional provider chooser. **Monitor** opens btop. The terminal works even
 when the local model is unavailable.
 
+## Install on a new Mac
+
+1. On an Apple silicon Mac running macOS 26 or later, download `Tether-0.4.2.dmg`
+   and `Tether-0.4.2.dmg.sha256` from the [Mac prerelease](https://github.com/agentrebench/Tether/releases/tag/macos-v0.4.2-rc.1).
+   In Terminal, run `cd ~/Downloads && shasum -a 256 -c Tether-0.4.2.dmg.sha256`.
+   Stop if the check fails.
+2. Open the disk image, drag **Tether** into **Applications**, then launch
+   it from Applications. This prerelease is ad hoc signed and has no Apple
+   notarization. If macOS cannot verify the developer, review
+   [Apple's instructions for opening a trusted app](https://support.apple.com/guide/mac-help/open-a-mac-app-from-an-unknown-developer-mh40616/mac).
+   Only use **System Settings → Privacy & Security → Open Anyway** if you
+   trust the download. The [stable 0.4.1 installer](https://github.com/agentrebench/Tether/releases/tag/v0.4.1)
+   is notarized.
+3. To add Qwen4, click **Copy setup command** in a fresh Tether window.
+   Paste the following command into Terminal and press Return.
+
+   ```sh
+   /Applications/Tether.app/Contents/Resources/bin/tether setup --qwen4
+   ```
+
+4. When setup reports that Qwen4 is ready, click **Retry** in Tether or
+   reopen the app. Press **⌘1** to chat. You can also change to a project
+   directory, type “Explain this directory” and press **⌘Return**.
+
+Allow 26 GB of free space for setup. The two model files total 24.47 GB.
+For comfortable use, plan for at least 32 GB of unified memory. Actual
+memory use depends on the context and other apps. The terminal works without
+the download. Installing the model requires no separate Python, package
+manager, compiler, API key or subscription.
+
+The bundled command downloads the two [Qwen4 35B UD-IQ2_XS files](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/tree/3260a77d6f04ad2a5b227b1915b6a1d148140fad/UD-IQ2_XS)
+and the [llama.cpp b13581 Apple silicon runtime](https://github.com/ggml-org/llama.cpp/releases/tag/b13581).
+It verifies SHA-256 checksums before installing the runtime or selecting
+the local model. On a new Mac it stores weights in
+`~/.tether/models/Qwen4-35B-A3B-GGUF/` and llama-server in
+`~/.tether/llama.cpp/build/bin/`. You can also copy both original GGUF
+files into that models folder before running setup to skip their download.
+Leave their filenames unchanged. The setup command checks existing files,
+preserves other provider settings and leaves incompatible runtimes in place.
+
+Press **Control-C** to stop. Run the same command again to resume partial
+downloads. If a checksum fails, move the named file aside first. Project
+notes, shell history, credentials and provider sign-ins stay on the original
+Mac. Set up any additional providers separately.
+
 ## Talk to Tether in a terminal
 
 | At the keyboard | What happens |
@@ -121,7 +166,7 @@ conversation and turns off tools. Project notes survive new chats and quits.
 The app keeps a bounded in-memory history per pane, folder and memory setting.
 It does not archive a transcript of the shell.
 
-Tether uses the local GGUF and llama.cpp installation from `tether setup`.
+Tether uses the configured local GGUF and llama.cpp installation.
 The tested runtime supports Unix sockets and `--sleep-idle-seconds`. The first
 message starts the private model server. After five minutes without inference
 it can release the weights and wake on demand. A missing runtime or model
@@ -438,8 +483,8 @@ Tauri desktop app. `--fetch` allows missing pinned native assets to download.
 The packager uses `.venv/bin/python`, falling back to `python3`; set
 `TETHER_BUILD_PYTHON` to choose another build environment.
 
-The version comes from the built app's Info.plist. For version 0.4.1 the outputs
-are `dist/macos/Tether-0.4.1.dmg` and `Tether-0.4.1.dmg.sha256`. Open the DMG and
+The version comes from the built app's Info.plist. For version 0.4.2 the outputs
+are `dist/macos/Tether-0.4.2.dmg` and `Tether-0.4.2.dmg.sha256`. Open the DMG and
 drag **Tether** onto **Applications**. It contains the bundled Python engine,
 btop, terminal renderer, font, and licenses. Apple Silicon macOS 26+ is required.
 
@@ -447,7 +492,7 @@ Packaging verifies the image, mounts it read-only, checks the app's signature
 and version, compares its executables with the build, and runs both bundled
 helpers before replacing the output DMG. Earlier versions remain available.
 Verify the downloaded image from its directory with
-`shasum -a 256 -c Tether-0.4.1.dmg.sha256`.
+`shasum -a 256 -c Tether-0.4.2.dmg.sha256`.
 
 `--adhoc` creates a local build without accessing signing credentials or sending
 anything to Apple's notarization service. Omit it to use the existing Developer

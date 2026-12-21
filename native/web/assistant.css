@@ -83,7 +83,12 @@
 #chat-location .icon {width:15px;height:15px}
 #chat-new {font-weight:500;flex:none;margin-left:auto}
 #chat-feedback {display:flex;padding:10px 12px 0;align-items:center;gap:14px;color:var(--muted);line-height:1.45;margin:0 0 10px 4px}
-#chat-retry {background:var(--soft);color:var(--accent);flex:none}
+#chat-feedback span {overflow-wrap:anywhere}
+#chat-setup,#chat-retry {background:var(--soft);color:var(--accent);flex:none}
+@container workarea (max-width:540px) {
+  #chat-feedback {flex-wrap:wrap;gap:6px}
+  #chat-feedback span {width:100%}
+}
 #chat-review {display:flex;flex-direction:column;overflow:hidden;max-height:60cqh;margin:0;scrollbar-width:thin;padding:12px;
   border-left:2px solid var(--accent);background:var(--surface);line-height:1.45}
 #chat-review strong {font-weight:600}

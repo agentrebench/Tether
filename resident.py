@@ -42,6 +42,10 @@ class Unavailable(Exception):
     """A recoverable, user-facing local setup error."""
 
 
+class NeedsSetup(Unavailable):
+    """Offer the optional Qwen download only on a fresh installation."""
+
+
 def local_config(settings: TetherConfig, address: str) -> TetherConfig:
     """Never change the terminal's provider, saved preferences or credentials."""
     cfg = copy.deepcopy(settings)
@@ -64,14 +68,16 @@ def local_config(settings: TetherConfig, address: str) -> TetherConfig:
 
 def model_file(config: TetherConfig) -> Path:
     model = Path(config.model_path).expanduser()
-    if not config.model_path or not model.is_file() or model.suffix.lower() != ".gguf":
-        raise Unavailable("The local model is missing. Restore the GGUF or run tether setup, then retry.")
+    if not config.model_path:
+        raise NeedsSetup("Run the setup command in Terminal to install Qwen4 35B (24.5 GB), then retry.")
+    if not model.is_file() or model.suffix.lower() != ".gguf":
+        raise Unavailable("The local model is missing. Restore the configured GGUF, then retry.")
     split = _SPLIT_GGUF_RE.match(model.name)
     if split and (int(split[2]) != 1 or not 1 <= int(split[3]) <= 256
                   or len(_split_gguf_parts(model)) != int(split[3])):
         raise Unavailable("This model needs all its GGUF parts together. Restore them and retry.")
     if not find_llama_server():
-        raise Unavailable("The local runtime is missing. Run tether setup and retry.")
+        raise Unavailable("The local runtime is missing. Restore llama-server or run tether setup and retry.")
     return model.resolve()
 
 
@@ -365,7 +371,8 @@ class Assistant(AppBridgeServer):
         try:
             label = model_title(model_file(self.config))
         except Unavailable as exc:
-            self.writer.send({"type": "unavailable", "message": str(exc)})
+            setup = {"setup": "qwen4"} if isinstance(exc, NeedsSetup) else {}
+            self.writer.send({"type": "unavailable", "message": str(exc), **setup})
             return False
         grant = {"access": "full", "pane": self._pane} if self._full_access() else {}
         self.writer.send({"type": "ready", "model": label, "enabled": self.enabled, **grant,

@@ -1031,6 +1031,10 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 def cmd_setup(args: argparse.Namespace) -> int:
     from .ui.colors import bold, dim, error, info, success, warning
 
+    if getattr(args, "qwen4", False):
+        from .core.qwen_setup import setup_qwen4
+        return setup_qwen4(CONFIG_DIR, LLAMA_SERVER_BIN)
+
     print(bold("Tether Setup"))
     print()
 
@@ -2046,7 +2050,9 @@ def build_parser() -> argparse.ArgumentParser:
     serve_parser.add_argument("--gpu-layers", type=int, help="GPU layers (-1 = all)")
 
     subparsers.add_parser("stop", help="Stop background server")
-    subparsers.add_parser("setup", help="Clone llama.cpp, build, and configure")
+    setup_parser = subparsers.add_parser("setup", help="Install a local runtime and configure a model")
+    setup_parser.add_argument("--qwen4", action="store_true",
+                              help="Install Qwen4 35B and llama.cpp on Apple silicon (24.5 GB, resumable)")
     subparsers.add_parser("config", help="Show current configuration")
     doctor_parser = subparsers.add_parser(
         "doctor", help="Report what is installed (Python, llama-server, config); --json for tools"

@@ -168,7 +168,7 @@ def main():
             run("/usr/bin/sips", "-z", pixels, pixels,
                 ROOT / "emote_assets/Tether_Sea_Mascot_Assets/squid.png", "--out", iconset / name)
     run("/usr/bin/iconutil", "-c", "icns", iconset, "-o", resources / "tether.icns")
-    (licenses / "NOTICE.txt").write_text("Tether native terminal 0.4.1\nPython agent engine 0.3.1\nbtop 1.4.7, Apache-2.0, https://github.com/aristocratos/btop\nxterm 6.0.0 / fit 0.11.0, MIT, https://github.com/xtermjs/xterm.js\nFira Code 6.2 patched by Nerd Fonts 3.4.0, OFL-1.1 and accompanying glyph licenses.\nTether Mono is a CSS alias, not a modified font.\nSee accompanying license files and btop source URL for the corresponding source.\n")
+    (licenses / "NOTICE.txt").write_text(f"Tether native terminal {info['CFBundleShortVersionString']}\nPython agent engine 0.3.1\nbtop 1.4.7, Apache-2.0, https://github.com/aristocratos/btop\nxterm 6.0.0 / fit 0.11.0, MIT, https://github.com/xtermjs/xterm.js\nFira Code 6.2 patched by Nerd Fonts 3.4.0, OFL-1.1 and accompanying glyph licenses.\nTether Mono is a CSS alias, not a modified font.\nSee accompanying license files and btop source URL for the corresponding source.\n")
     sign_local_app(app, identity, development=args.development)
     run(resources / "bin/btop", "--version")
     (ROOT / "build/native/package.json").write_text(json.dumps({"app":str(app),"btop_sha256":BTOP_SHA,"assets":ASSETS,"platform":platform.platform(),"engine_sha256":hashlib.sha256(engine.read_bytes()).hexdigest()},indent=2))

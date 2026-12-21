@@ -120,6 +120,7 @@ function createAssistant({$, request, send, notice, voice, changed, openFiles, r
   function feedbackText(text='', action='') {
     feedback.hidden = !text;
     feedback.querySelector('span').textContent = text;
+    $('chat-setup').hidden = true;
     retry.hidden = !action;
     retry.textContent = action;
   }
@@ -574,7 +575,10 @@ function createAssistant({$, request, send, notice, voice, changed, openFiles, r
         setState('paused');
         feedbackText('Tether is paused.', 'Resume');
         break;
-      case 'unavailable': failed(event.message); break;
+      case 'unavailable':
+        failed(event.message);
+        $('chat-setup').hidden = event.setup !== 'qwen4';
+        break;
       case 'session_reset':
         thread.replaceChildren();
         input.value = '';
@@ -648,6 +652,10 @@ function createAssistant({$, request, send, notice, voice, changed, openFiles, r
     }, 3500);
   }
   retry.onclick = toggle;
+  $('chat-setup').onclick = () => {
+    copy('/Applications/Tether.app/Contents/Resources/bin/tether setup --qwen4');
+    notice('Copied. Paste the command into Terminal and press Return.');
+  };
   $('chat-location').onclick = () => {
     if (folder !== pane?.cwd) notice('This task is pinned to ' + folder);
     else openFiles();
